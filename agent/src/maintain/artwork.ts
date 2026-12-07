@@ -20,22 +20,26 @@ export interface ArtworkLayout {
   showBox: { width: number; height: number; offsetY: number };
   /** How much to darken the frame so text stays readable: 0..100. */
   darken: number;
+  /** Height of the bottom-up dark gradient, as a fraction of the canvas. */
+  scrimFraction: number;
 }
 
 export const POSTER_LAYOUT: ArtworkLayout = {
   width: 1000,
   height: 1500,
-  titleBox: { width: 860, height: 420, offsetY: 300 },
-  showBox: { width: 860, height: 90, offsetY: 150 },
+  titleBox: { width: 860, height: 420, offsetY: 260 },
+  showBox: { width: 860, height: 90, offsetY: 130 },
   darken: 45,
+  scrimFraction: 0.72,
 };
 
 export const THUMB_LAYOUT: ArtworkLayout = {
   width: 1280,
   height: 720,
-  titleBox: { width: 1120, height: 230, offsetY: 150 },
-  showBox: { width: 1120, height: 70, offsetY: 60 },
+  titleBox: { width: 1120, height: 230, offsetY: 140 },
+  showBox: { width: 1120, height: 70, offsetY: 55 },
   darken: 40,
+  scrimFraction: 0.68,
 };
 
 export interface RenderOptions {
@@ -69,7 +73,9 @@ export function renderArgs(options: RenderOptions): string[] {
     "-fill", "black",
     "-colorize", `${Math.round(l.darken * 0.35)}%`,
     "(",
-      "-size", `${l.width}x${Math.round(l.height * 0.55)}`,
+      // Tall enough that the title sits in the dark part of the gradient, not on its
+      // soft edge — checked by eye against a rendered poster.
+      "-size", `${l.width}x${Math.round(l.height * l.scrimFraction)}`,
       "gradient:none-black",
     ")",
     "-gravity", "south",
