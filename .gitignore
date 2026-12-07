@@ -12,6 +12,9 @@ android/**/build/
 android/.idea/
 tsnet-android/*.aar
 tsnet-android/*-sources.jar
+# the gomobile output is ~15 MB of native code per architecture: build it, do not commit it
+android/app/libs/*.aar
+android/app/libs/*-sources.jar
 
 # secrets & config (only *.example files are committed)
 .env

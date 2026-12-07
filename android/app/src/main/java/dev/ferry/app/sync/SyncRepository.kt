@@ -1,0 +1,206 @@
+package dev.ferry.app.sync
+
+import dev.ferry.app.data.EpisodeDao
+import dev.ferry.app.data.EpisodeEntity
+import dev.ferry.app.data.EventDao
+import dev.ferry.app.data.EventEntity
+import dev.ferry.app.data.FerryDatabase
+import dev.ferry.app.data.MetaDao
+import dev.ferry.app.data.MetaEntity
+import dev.ferry.app.data.SettingsStore
+import dev.ferry.app.net.CatalogEpisodeDto
+import dev.ferry.app.net.EpisodeStateDto
+import dev.ferry.app.net.SyncTransport
+import dev.ferry.app.net.SyncEventDto
+import dev.ferry.app.net.WATCHED_THRESHOLD
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * The offline queue and its flush.
+ *
+ * Every playback event is written to Room **before** any network attempt, and rows are
+ * deleted only after the server has accepted them — which is why the server's merge
+ * rules must be duplicate-safe, and why re-flushing a batch is harmless.
+ */
+class SyncRepository(
+    private val episodes: EpisodeDao,
+    private val events: EventDao,
+    private val api: SyncTransport,
+    private val settings: SettingsStore,
+    private val meta: MetaDao? = null,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    /** Up to this many events per flush; the server rejects more than 5000. */
+    private val batchSize = 500
+
+    val queueDepth: Flow<Int> get() = events.observeDepth()
+
+    // -----------------------------------------------------------------------
+    // Enqueueing. These never touch the network.
+    // -----------------------------------------------------------------------
+
+    suspend fun recordProgress(episodeId: String, positionMs: Long, durationMs: Long) {
+        val at = now()
+        events.enqueue(
+            EventEntity(
+                type = "progress",
+                episodeId = episodeId,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                at = at,
+                createdAt = at,
+            ),
+        )
+        // Apply locally straight away so the UI does not wait for a round trip.
+        episodes.applyProgress(episodeId, positionMs, at)
+        if (crossesWatchedThreshold(positionMs, durationMs)) markWatchedLocally(episodeId, at)
+    }
+
+    suspend fun recordWatched(episodeId: String) {
+        val at = now()
+        events.enqueue(EventEntity(type = "watched", episodeId = episodeId, positionMs = 0, durationMs = 0, at = at, createdAt = at))
+        markWatchedLocally(episodeId, at)
+    }
+
+    suspend fun recordUnwatched(episodeId: String) {
+        val at = now()
+        events.enqueue(EventEntity(type = "unwatched", episodeId = episodeId, positionMs = 0, durationMs = 0, at = at, createdAt = at))
+        val existing = episodes.byId(episodeId)
+        if (existing != null && existing.watched && at > (existing.watchedAt ?: -1)) {
+            episodes.setWatched(episodeId, watched = false, at = at)
+        }
+    }
+
+    private suspend fun markWatchedLocally(episodeId: String, at: Long) {
+        val existing = episodes.byId(episodeId) ?: return
+        // Mirrors the server rule: ties go to watched, and a stale event cannot
+        // resurrect a flag an explicit reset cleared.
+        if (existing.watched) {
+            if (at > (existing.watchedAt ?: -1)) episodes.setWatched(episodeId, watched = true, at = at)
+        } else if (at >= (existing.watchedAt ?: -1)) {
+            episodes.setWatched(episodeId, watched = true, at = at)
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Flushing
+    // -----------------------------------------------------------------------
+
+    data class FlushResult(val pushed: Int, val applied: Int, val remaining: Int)
+
+    /**
+     * Push queued events and apply whatever came back. Returns null when the server was
+     * unreachable or refused the batch, leaving the queue untouched for next time.
+     */
+    suspend fun flush(): FlushResult? {
+        if (!settings.current().configured) return null
+
+        var pushed = 0
+        var applied = 0
+        while (true) {
+            val batch = events.peek(batchSize)
+            val cursor = readCursor()
+            val response = try {
+                api.sync(cursor, batch.map { it.toDto(settings.current().deviceId) })
+            } catch (e: Exception) {
+                // Rows stay in the queue. The next flush retries them.
+                return null
+            }
+
+            // Acknowledged only after a 2xx.
+            if (batch.isNotEmpty()) events.ack(batch.map { it.id })
+            pushed += batch.size
+
+            for (change in response.changes) {
+                when (change.kind) {
+                    "catalog" -> change.episode?.let { applyCatalog(it) }
+                    "removed" -> episodes.markRemoved(change.episodeId, now())
+                    "state" -> change.state?.let { applyState(it) }
+                }
+                applied += 1
+            }
+            writeCursor(response.cursor)
+
+            if (batch.size < batchSize) return FlushResult(pushed, applied, events.depth())
+        }
+    }
+
+    /** First-run bootstrap: pull the whole catalog in one call. */
+    suspend fun bootstrapCatalog(): Int {
+        val catalog = api.catalog()
+        for (episode in catalog.episodes) applyCatalog(episode)
+        return catalog.episodes.size
+    }
+
+    private suspend fun applyCatalog(dto: CatalogEpisodeDto) {
+        // Update the catalog fields in place when the row exists, so a refresh can
+        // never clobber a locally held position.
+        val updated = episodes.updateCatalogFields(
+            episodeId = dto.id,
+            show = dto.show,
+            season = dto.season,
+            episode = dto.episode,
+            title = dto.title,
+            sizeBytes = dto.sizeBytes,
+            durationMs = dto.durationMs,
+            relPath = dto.relPath,
+            posterPath = dto.artwork.poster,
+            thumbPath = dto.artwork.thumb,
+            availableOnPc = dto.availableOnPc,
+            removedAt = dto.removedAt,
+        )
+        if (updated == 0) {
+            episodes.upsert(
+                EpisodeEntity(
+                    episodeId = dto.id,
+                    show = dto.show,
+                    season = dto.season,
+                    episode = dto.episode,
+                    title = dto.title,
+                    sizeBytes = dto.sizeBytes,
+                    durationMs = dto.durationMs,
+                    relPath = dto.relPath,
+                    posterPath = dto.artwork.poster,
+                    thumbPath = dto.artwork.thumb,
+                    availableOnPc = dto.availableOnPc,
+                    removedAt = dto.removedAt,
+                ),
+            )
+        }
+    }
+
+    private suspend fun applyState(state: EpisodeStateDto) {
+        val existing = episodes.byId(state.episodeId) ?: return
+        if (state.at > existing.stateAt) {
+            episodes.applyProgress(state.episodeId, state.positionMs, state.at)
+        }
+        // The server is authoritative about watched: it has seen every device's events.
+        if (state.watched != existing.watched || state.watchedAt != existing.watchedAt) {
+            episodes.setWatched(state.episodeId, state.watched, state.watchedAt)
+        }
+    }
+
+    private suspend fun readCursor(): String = meta?.get(FerryDatabase.KEY_CURSOR) ?: cursorFallback
+
+    private suspend fun writeCursor(cursor: String) {
+        if (meta != null) meta.put(MetaEntity(FerryDatabase.KEY_CURSOR, cursor)) else cursorFallback = cursor
+    }
+
+    /** Used when no MetaDao was injected (tests). */
+    private var cursorFallback: String = "0"
+}
+
+fun crossesWatchedThreshold(positionMs: Long, durationMs: Long): Boolean =
+    durationMs > 0 && positionMs >= durationMs * WATCHED_THRESHOLD
+
+private fun EventEntity.toDto(deviceId: String): SyncEventDto = when (type) {
+    "progress" -> SyncEventDto(
+        type = "progress",
+        episodeId = episodeId,
+        at = at,
+        positionMs = positionMs,
+        durationMs = durationMs,
+        deviceId = deviceId,
+    )
+    else -> SyncEventDto(type = type, episodeId = episodeId, at = at, deviceId = deviceId)
+}
