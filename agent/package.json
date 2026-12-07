@@ -1,0 +1,16 @@
+{
+  "name": "@ferry/agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": { "ferry-agent": "./src/cli.ts" },
+  "scripts": {
+    "start": "bun run src/cli.ts",
+    "test": "bun test",
+    "build": "bun build --compile --target=bun src/cli.ts --outfile dist/ferry-agent"
+  },
+  "dependencies": {
+    "@ferry/shared": "workspace:*",
+    "hono": "^4.6.14"
+  }
+}

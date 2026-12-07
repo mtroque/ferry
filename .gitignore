@@ -1,0 +1,41 @@
+# dependencies
+node_modules/
+bun.lockb
+
+# build output
+dist/
+build/
+*.tsbuildinfo
+android/.gradle/
+android/local.properties
+android/**/build/
+android/.idea/
+tsnet-android/*.aar
+tsnet-android/*-sources.jar
+
+# secrets & config (only *.example files are committed)
+.env
+.env.*
+!.env.example
+*.config.json
+!*.config.example.json
+config.json
+*.key
+*.pem
+*.authkey
+ts-authkey*
+
+# ferry state directories (logs, undo manifests, scratch frames, caches)
+.ferry-state/
+state/
+runs/
+scratch/
+
+# test scratch
+tmp/
+.tmp/
+*.log
+
+# os
+.DS_Store
+Thumbs.db

@@ -1,0 +1,17 @@
+{
+  "name": "ferry",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Offline-first personal media system: state on a VPS, media on a PC that is usually off",
+  "workspaces": ["packages/*", "server", "agent"],
+  "scripts": {
+    "test": "bun test packages/shared server agent",
+    "typecheck": "bun x tsc --noEmit -p tsconfig.json",
+    "server": "bun run --cwd server start",
+    "agent": "bun run --cwd agent start"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.7.2"
+  }
+}

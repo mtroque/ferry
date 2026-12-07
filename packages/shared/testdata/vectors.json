@@ -1,0 +1,58 @@
+{
+  "$comment": "Episode-ID test vectors. Files are generated deterministically from byte(i) = ((i * 2654435761) + 97) mod 256 - see docs/episode-id.md. Regenerate with: bun run --cwd packages/shared regen-vectors",
+  "algorithm": {
+    "chunkBytes": 4194304,
+    "wholeFileLimitBytes": 8388608,
+    "digest": "sha256",
+    "sizePrefix": "uint64_le"
+  },
+  "generator": {
+    "multiplier": 2654435761,
+    "addend": 97,
+    "modulus": 256
+  },
+  "vectors": [
+    {
+      "sizeBytes": 0,
+      "branch": "whole",
+      "episodeId": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc",
+      "note": "empty file; size-prefix-only digest"
+    },
+    {
+      "sizeBytes": 1,
+      "branch": "whole",
+      "episodeId": "ae6121c88ba555f64c3d812123eb799d128015541f850c5e9bf1d54c08ad8481",
+      "note": "single byte, whole-file branch"
+    },
+    {
+      "sizeBytes": 1024,
+      "branch": "whole",
+      "episodeId": "b86f8db7263e5a392a95a8932f2bb2a9bbc5ae7b5abc1d0c81a1ccd2b4ee7fa6",
+      "note": "small file, whole-file branch"
+    },
+    {
+      "sizeBytes": 8388607,
+      "branch": "whole",
+      "episodeId": "b648b78b13b1227c850f766c84c72265a558014a3662b30e12e7b403eb7bf6da",
+      "note": "largest whole-file input"
+    },
+    {
+      "sizeBytes": 8388608,
+      "branch": "chunks",
+      "episodeId": "291caaf2390a4b7c92e9ab45ba0e3d7001a5a824640f1f62757a80311b5ef1e0",
+      "note": "smallest two-chunk input; chunks tile exactly"
+    },
+    {
+      "sizeBytes": 8388609,
+      "branch": "chunks",
+      "episodeId": "d19093e493e7c17d22503651c3cdde960898c3a95177c40931074ca91e747708",
+      "note": "two chunks with a 1-byte hole in the middle"
+    },
+    {
+      "sizeBytes": 12595257,
+      "branch": "chunks",
+      "episodeId": "a59d814e9ec9c26a48dc934880c1710fb3ac701a9f8c23b130fa80495fd60111",
+      "note": "ordinary two-chunk case"
+    }
+  ]
+}
