@@ -1,0 +1,10 @@
+# ~/.config/systemd/user/ferry-agent-cleanup.service
+
+[Unit]
+Description=ferry cleanup of fully watched seasons
+Documentation=https://github.com/mtroque/ferry
+
+[Service]
+Type=oneshot
+Environment=FERRY_AGENT_CONFIG=%h/.config/ferry/agent.json
+ExecStart=%h/.nix-profile/bin/bun run %h/src/ferry/agent/src/cli.ts cleanup

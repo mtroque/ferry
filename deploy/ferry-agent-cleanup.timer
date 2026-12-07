@@ -1,0 +1,17 @@
+# ~/.config/systemd/user/ferry-agent-cleanup.timer
+#
+#   systemctl --user enable --now ferry-agent-cleanup.timer
+#
+# Weekly is plenty: cleanup only ever deletes seasons that are already fully watched
+# on the server, and it deletes nothing at all if the server is unreachable.
+
+[Unit]
+Description=weekly ferry cleanup of fully watched seasons
+
+[Timer]
+OnCalendar=Sun 04:00
+Persistent=true
+RandomizedDelaySec=30m
+
+[Install]
+WantedBy=timers.target

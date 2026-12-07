@@ -209,3 +209,24 @@ always run the same code the tests ran.
 **No runtime dependency beyond Hono.** Everything else (CRC32, JSON Schema validation,
 NFO writing, config parsing) is a few dozen lines of code that will still build in five
 years.
+
+## What this starter does not do yet
+
+Named here rather than left as a surprise:
+
+* **No streaming playback.** The phone plays local files only. Streaming would make
+  playback depend on the PC being on, which is the thing the design exists to avoid —
+  but it would be reasonable for the case where the PC *is* on.
+* **No Android UI tests and no instrumented tests.** The unit tests cover the ID
+  vectors, the playback policy and the Room queue; the Compose screens are only
+  verified by compiling.
+* **The auto-delete-watched setting is manual.** The toggle and `pruneWatched()` exist
+  and are wired to a button; nothing schedules it yet.
+* **`tsnet` itself is untested here.** The proxy is tested against a local server; the
+  tailnet path needs a real tailnet.
+* **No notification or foreground service for downloads.** WorkManager will be killed
+  by aggressive OEM battery management on some phones.
+* **The agent does not watch the downloads folder.** `maintain` is triggered, never
+  automatic — deliberately, but it means a forgotten trigger means a messy folder.
+* **Episode-level artwork in `local` mode is not rendered**, only season poster/thumb.
+* **No multi-user anything**, by design.

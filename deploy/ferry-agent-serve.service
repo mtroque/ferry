@@ -1,0 +1,22 @@
+# ~/.config/systemd/user/ferry-agent-serve.service  (the PC, Linux side)
+#
+#   systemctl --user enable --now ferry-agent-serve
+#
+# A *user* unit on purpose: the agent reads and writes my media as me, and it only
+# needs to run while the machine is up — the whole design assumes the PC is often off.
+
+[Unit]
+Description=ferry agent file server
+Documentation=https://github.com/mtroque/ferry
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=FERRY_AGENT_CONFIG=%h/.config/ferry/agent.json
+ExecStart=%h/.nix-profile/bin/bun run %h/src/ferry/agent/src/cli.ts serve
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
