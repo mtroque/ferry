@@ -83,7 +83,9 @@ Response:
 
 ### Merge rules
 
-State per episode is `(positionMs, durationMs, at, watched, watchedAt)`.
+State per episode is `(positionMs, durationMs, at, watched, watchedAt)`. `at` is `-1`
+until a progress event has been applied — an episode can be marked watched without ever
+having had a position — and `watchedAt` is `null` until a watched/unwatched event has.
 
 **Progress** — last-write-wins by `at`:
 

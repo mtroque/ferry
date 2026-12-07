@@ -70,7 +70,7 @@ export interface EpisodeState {
   episodeId: string;
   positionMs: number;
   durationMs: number;
-  /** `at` of the newest progress event applied. */
+  /** `at` of the newest progress event applied; -1 when no progress event ever has. */
   at: number;
   watched: boolean;
   /** `at` of the newest watched/unwatched event applied. */
