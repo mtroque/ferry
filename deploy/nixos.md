@@ -47,44 +47,46 @@ systemd.user.services.ferry-agent-serve = {
 ## Android SDK, if you build the app on NixOS
 
 The SDK installed through home-manager lives in the read-only Nix store, so
-`sdkmanager --install` cannot add an NDK to it, and `gomobile bind` needs one. Two
-options:
-
-**Declarative** — include the NDK in the SDK composition:
+`sdkmanager --install` cannot add an NDK to it, and `gomobile bind` needs one. Compose
+the NDK into the SDK instead:
 
 ```nix
 # home.nix
 let
-  sdk = pkgs.androidenv.composeAndroidPackages {
-    platformVersions = [ "36" ];
+  androidComposition = pkgs.androidenv.composeAndroidPackages {
+    platformVersions = [ "36" ];       # compileSdk / targetSdk in app/build.gradle.kts
     buildToolsVersions = [ "36.0.0" ];
+    # ndkVersions alone is inert: compose-android-packages.nix only links the
+    # NDK when includeNDK is set, and you get an SDK with no ndk/ at all.
     includeNDK = true;
+    ndkVersions = [ "29.0.14206865" ];
   };
+  sdk = "${androidComposition.androidsdk}/libexec/android-sdk";
 in {
-  home.packages = [ sdk.androidsdk ];
-  home.sessionVariables.ANDROID_HOME = "${sdk.androidsdk}/libexec/android-sdk";
+  home.packages = [ androidComposition.androidsdk pkgs.jdk21 pkgs.gradle pkgs.gomobile ];
+  home.sessionVariables = {
+    ANDROID_HOME = sdk;
+    ANDROID_SDK_ROOT = sdk;
+  };
 }
 ```
 
-NDK packages in nixpkgs are unfree, so you need
-`nixpkgs.config.allowUnfree = true` (or an allowlist for the NDK specifically).
+Match the versions to `android/app/build.gradle.kts` and
+`android/gradle/wrapper/gradle-wrapper.properties` exactly -- that is what keeps Gradle
+from trying to download a missing component into a directory it cannot write to.
 
-**Ad hoc** — compose a writable SDK directory that symlinks the read-only parts and adds
-an NDK built from nixpkgs:
+NDK packages in nixpkgs are unfree, so you need `nixpkgs.config.allowUnfree = true` (or
+an allowlist for the NDK specifically) plus `nixpkgs.config.android_sdk.accept_license =
+true`.
 
-```bash
-NDK=$(NIXPKGS_ALLOW_UNFREE=1 nix build --impure --no-link --print-out-paths \
-        nixpkgs#androidenv.androidPkgs.ndk-bundle)/libexec/android-sdk/ndk
-SDKW=$HOME/.cache/ferry-android-sdk
-mkdir -p "$SDKW/ndk"
-for d in platforms build-tools platform-tools cmdline-tools licenses tools; do
-  ln -sfn "$HOME/Android/Sdk/$d" "$SDKW/$d"
-done
-ln -sfn "$NDK"/* "$SDKW/ndk/"
-export ANDROID_HOME="$SDKW" ANDROID_SDK_ROOT="$SDKW"
-```
+`pkgs.gomobile` only `--set-default`s `ANDROID_HOME`, so the value above wins; pass
+`androidPkgs = androidComposition` to `gomobile.override` if you would rather not build
+its default composition as well.
 
-That is exactly how the committed `.aar` and APK in this repo were built.
+Earlier revisions of this file described an ad-hoc writable SDK at
+`~/.cache/ferry-android-sdk` that symlinked the read-only parts and added an NDK built
+from `nixpkgs#androidenv.androidPkgs.ndk-bundle`. The committed `.aar` and APK were
+originally built that way; it is no longer needed and the directory is gone.
 
 ## Windows side of the dual boot
 
