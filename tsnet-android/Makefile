@@ -10,7 +10,10 @@
 AAR        ?= ../android/app/libs/tsnetferry.aar
 TARGETS    ?= android/arm64,android/arm,android/amd64
 ANDROID_API ?= 26
-GOMOBILE   ?= $(shell go env GOPATH)/bin/gomobile
+# Prefer a gomobile on PATH (a packaged one, e.g. nixpkgs' pkgs.gomobile) and
+# fall back to what `make tools` installs into GOPATH. Without the PATH probe a
+# declaratively installed gomobile is ignored in favour of a stale GOPATH copy.
+GOMOBILE   ?= $(shell command -v gomobile 2>/dev/null || echo $(shell go env GOPATH)/bin/gomobile)
 
 .PHONY: all aar tools test vet fmt clean doctor
 
