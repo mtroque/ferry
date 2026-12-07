@@ -1,0 +1,34 @@
+{
+  "_comment": [
+    "Copy to ~/.config/ferry/agent.json (Linux) or %APPDATA%\\ferry\\agent.json (Windows),",
+    "or point FERRY_AGENT_CONFIG at it. Never commit this file with real secrets.",
+    "The server token must match a token with role 'agent' in the server config."
+  ],
+
+  "libraryRoots": ["/srv/media"],
+  "downloadsRoot": "/srv/downloads",
+
+  "_stateDir": "Defaults to ~/.local/share/ferry or %LOCALAPPDATA%\\ferry. Must NOT be inside a library root.",
+  "stateDir": "",
+
+  "server": {
+    "url": "http://127.0.0.1:8787",
+    "token": "REPLACE_ME_agent_token_at_least_16_chars"
+  },
+
+  "_tmdbApiKey": "TMDB v3 API key. Leave empty to disable tmdb mode.",
+  "tmdbApiKey": "",
+
+  "claudePath": "claude",
+  "ffprobePath": "ffprobe",
+  "ffmpegPath": "ffmpeg",
+  "magickPath": "magick",
+
+  "_fontPath": "TrueType font for artwork text. Empty = auto-detect (fc-match on Linux, a system font on Windows).",
+  "fontPath": "",
+
+  "serve": { "host": "127.0.0.1", "port": 8788 },
+
+  "keepRuns": 30,
+  "deviceId": "pc-agent"
+}

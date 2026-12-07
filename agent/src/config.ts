@@ -1,0 +1,131 @@
+/**
+ * Agent config: one JSON file. The TMDB key and the server token live here rather than
+ * in the environment, because a token in a shell profile is a token in a shell history.
+ *
+ * Override the location with FERRY_AGENT_CONFIG.
+ */
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, resolve } from "node:path";
+import { defaultStateDir } from "./paths.ts";
+
+export interface AgentConfig {
+  /** Library roots. The first is the default target for new shows. */
+  libraryRoots: string[];
+  /** Where finished torrents land. The only place `maintain` may take files from. */
+  downloadsRoot: string;
+  /** Logs, run manifests, scratch frames, caches. Never inside a library root. */
+  stateDir: string;
+  server: { url: string; token: string };
+  /** Empty string disables TMDB mode. */
+  tmdbApiKey: string;
+  claudePath: string;
+  ffprobePath: string;
+  ffmpegPath: string;
+  /** ImageMagick 7 ("magick") or 6 ("convert"). */
+  magickPath: string;
+  /**
+   * TrueType font for artwork text. Empty means "discover one at render time"
+   * (fc-match on Linux, a Windows system font on Windows) — ImageMagick has no usable
+   * default font on NixOS, so this cannot be left to chance.
+   */
+  fontPath: string;
+  serve: { host: string; port: number };
+  /** How many run directories to keep in the state dir. */
+  keepRuns: number;
+  deviceId: string;
+}
+
+export const VIDEO_EXTENSIONS = [".mkv", ".mp4", ".m4v", ".avi", ".webm", ".ts", ".mov"];
+
+export const DEFAULT_CONFIG_PATHS = [
+  process.env.FERRY_AGENT_CONFIG,
+  process.platform === "win32"
+    ? `${process.env.APPDATA ?? ""}\\ferry\\agent.json`
+    : `${homedir()}/.config/ferry/agent.json`,
+  "./agent.config.json",
+].filter((p): p is string => typeof p === "string" && p.length > 1);
+
+function expandHome(p: string): string {
+  return p.startsWith("~") ? resolve(homedir(), p.slice(1).replace(/^[\\/]/, "")) : p;
+}
+
+function requireString(o: Record<string, unknown>, key: string, source: string): string {
+  const value = o[key];
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error(`${source}: "${key}" must be a non-empty string`);
+  }
+  return value;
+}
+
+export function parseAgentConfig(raw: unknown, source: string): AgentConfig {
+  if (typeof raw !== "object" || raw === null) throw new Error(`${source}: config must be a JSON object`);
+  const o = raw as Record<string, unknown>;
+
+  const roots = Array.isArray(o.libraryRoots) ? o.libraryRoots : [];
+  if (roots.length === 0) throw new Error(`${source}: "libraryRoots" must be a non-empty array of paths`);
+  const libraryRoots = roots.map((r, i) => {
+    if (typeof r !== "string" || r.length === 0) throw new Error(`${source}: libraryRoots[${i}] must be a path`);
+    return expandHome(r);
+  });
+
+  const downloadsRoot = expandHome(requireString(o, "downloadsRoot", source));
+  const stateDir = expandHome(typeof o.stateDir === "string" && o.stateDir.length > 0 ? o.stateDir : defaultStateDir());
+
+  // The whole log/undo/scratch design depends on this never being inside the library.
+  for (const root of libraryRoots) {
+    const a = resolve(stateDir);
+    const b = resolve(root);
+    if (a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)) {
+      throw new Error(
+        `${source}: stateDir (${stateDir}) must not be inside a library root (${root}) ` +
+          `— logs, manifests and scratch frames must never be written into the media tree`,
+      );
+    }
+  }
+  if (!isAbsolute(resolve(downloadsRoot))) throw new Error(`${source}: downloadsRoot must resolve to an absolute path`);
+
+  const server = o.server;
+  if (typeof server !== "object" || server === null) throw new Error(`${source}: "server" must be an object`);
+  const s = server as Record<string, unknown>;
+  const url = requireString(s, "url", `${source}.server`).replace(/\/+$/, "");
+  const token = requireString(s, "token", `${source}.server`);
+
+  const serve = (typeof o.serve === "object" && o.serve !== null ? o.serve : {}) as Record<string, unknown>;
+
+  return {
+    libraryRoots,
+    downloadsRoot,
+    stateDir,
+    server: { url, token },
+    tmdbApiKey: typeof o.tmdbApiKey === "string" ? o.tmdbApiKey : "",
+    claudePath: typeof o.claudePath === "string" && o.claudePath.length > 0 ? o.claudePath : "claude",
+    ffprobePath: typeof o.ffprobePath === "string" && o.ffprobePath.length > 0 ? o.ffprobePath : "ffprobe",
+    ffmpegPath: typeof o.ffmpegPath === "string" && o.ffmpegPath.length > 0 ? o.ffmpegPath : "ffmpeg",
+    magickPath: typeof o.magickPath === "string" && o.magickPath.length > 0 ? o.magickPath : "magick",
+    fontPath: typeof o.fontPath === "string" ? o.fontPath : "",
+    serve: {
+      host: typeof serve.host === "string" && serve.host.length > 0 ? serve.host : "127.0.0.1",
+      port: typeof serve.port === "number" && Number.isInteger(serve.port) ? serve.port : 8788,
+    },
+    keepRuns: typeof o.keepRuns === "number" && Number.isInteger(o.keepRuns) && o.keepRuns > 0 ? o.keepRuns : 30,
+    deviceId: typeof o.deviceId === "string" && o.deviceId.length > 0 ? o.deviceId : "pc-agent",
+  };
+}
+
+export function loadAgentConfig(explicitPath?: string): { config: AgentConfig; path: string } {
+  const candidates = explicitPath ? [explicitPath] : DEFAULT_CONFIG_PATHS;
+  for (const path of candidates) {
+    let text: string;
+    try {
+      text = readFileSync(path, "utf8");
+    } catch {
+      continue;
+    }
+    return { config: parseAgentConfig(JSON.parse(text), path), path };
+  }
+  throw new Error(
+    `no agent config found (looked at: ${candidates.join(", ")}). ` +
+      `Copy agent/config.example.json and set FERRY_AGENT_CONFIG.`,
+  );
+}
