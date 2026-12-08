@@ -1,83 +1,75 @@
 /**
- * Server config. One JSON file, no environment-variable sprawl: the bearer tokens
- * live here, and a token in a shell profile is a token in a shell history.
+ * Server config, from the environment.
+ *
+ * The VPS build read a JSON file because that is where the bearer tokens lived. There
+ * are no tokens in config any more — credentials are rows in the database, created by
+ * `scripts/provision-device.ts` or by enrollment — so all that is left is which
+ * database to talk to, and a serverless function gets that from environment variables.
+ *
+ * Nothing here is a secret except `FERRY_DB_AUTH_TOKEN`, which is set with
+ * `vercel env add` and never printed.
  */
-import { readFileSync } from "node:fs";
-import type { DeviceRole } from "@ferry/shared";
+import { RATE_LIMIT_PER_MINUTE } from "@ferry/shared";
 
-export interface TokenEntry {
-  token: string;
-  deviceId: string;
-  role: DeviceRole;
-}
+export type StorageConfig =
+  | { kind: "libsql"; url: string; authToken: string }
+  | { kind: "sqlite"; path: string };
 
 export interface ServerConfig {
-  /** Bind address. Defaults to 127.0.0.1 — the tailnet reaches it via `tailscale serve`. */
+  storage: StorageConfig;
+  rateLimitPerMinute: number;
+  /** Bind address for the standalone entry. Ignored on Vercel. */
   host: string;
   port: number;
-  /** Path to the SQLite file. ":memory:" is accepted for tests. */
-  database: string;
-  tokens: TokenEntry[];
 }
 
-export const DEFAULT_CONFIG_PATHS = [
-  process.env.FERRY_SERVER_CONFIG,
-  "./server.config.json",
-  "/etc/ferry/server.json",
-].filter((p): p is string => typeof p === "string" && p.length > 0);
-
-export function parseServerConfig(raw: unknown, source: string): ServerConfig {
-  if (typeof raw !== "object" || raw === null) throw new Error(`${source}: config must be a JSON object`);
-  const o = raw as Record<string, unknown>;
-
-  const database = typeof o.database === "string" && o.database.length > 0 ? o.database : null;
-  if (!database) throw new Error(`${source}: "database" must be a non-empty string`);
-
-  if (!Array.isArray(o.tokens) || o.tokens.length === 0) {
-    throw new Error(`${source}: "tokens" must be a non-empty array`);
-  }
-  const tokens: TokenEntry[] = o.tokens.map((entry, i) => {
-    if (typeof entry !== "object" || entry === null) throw new Error(`${source}: tokens[${i}] must be an object`);
-    const t = entry as Record<string, unknown>;
-    if (typeof t.token !== "string" || t.token.length < 16) {
-      throw new Error(`${source}: tokens[${i}].token must be a string of at least 16 characters`);
-    }
-    if (typeof t.deviceId !== "string" || t.deviceId.length === 0) {
-      throw new Error(`${source}: tokens[${i}].deviceId must be a non-empty string`);
-    }
-    if (t.role !== "device" && t.role !== "agent") {
-      throw new Error(`${source}: tokens[${i}].role must be "device" or "agent"`);
-    }
-    return { token: t.token, deviceId: t.deviceId, role: t.role };
-  });
-
-  const seen = new Set<string>();
-  for (const t of tokens) {
-    if (seen.has(t.token)) throw new Error(`${source}: duplicate token for device ${t.deviceId}`);
-    seen.add(t.token);
-  }
-
-  return {
-    host: typeof o.host === "string" && o.host.length > 0 ? o.host : "127.0.0.1",
-    port: typeof o.port === "number" && Number.isInteger(o.port) ? o.port : 8787,
-    database,
-    tokens,
-  };
+export interface EnvLike {
+  [key: string]: string | undefined;
 }
 
-export function loadServerConfig(explicitPath?: string): { config: ServerConfig; path: string } {
-  const candidates = explicitPath ? [explicitPath] : DEFAULT_CONFIG_PATHS;
-  for (const path of candidates) {
-    let text: string;
-    try {
-      text = readFileSync(path, "utf8");
-    } catch {
-      continue;
+export class ConfigError extends Error {}
+
+/**
+ * Resolve storage from the environment.
+ *
+ * `FERRY_DB_URL` wins when set, so production is explicit; `FERRY_SQLITE_PATH` is the
+ * local and VPS path. Exactly one of them has to be present — guessing a default
+ * database is how you discover you have been writing progress to a file in /tmp.
+ */
+export function storageFromEnv(env: EnvLike): StorageConfig {
+  const url = env.FERRY_DB_URL?.trim();
+  const sqlitePath = env.FERRY_SQLITE_PATH?.trim();
+
+  if (url && url.length > 0) {
+    const authToken = env.FERRY_DB_AUTH_TOKEN?.trim() ?? "";
+    // A local `file:` or `http://127.0.0.1` libsql URL legitimately has no token; a
+    // remote one without a token is a misconfiguration that would otherwise surface as
+    // an opaque 401 from Turso.
+    const isLocal = url.startsWith("file:") || /^(libsql|https?):\/\/(127\.0\.0\.1|localhost)/.test(url);
+    if (!isLocal && authToken.length === 0) {
+      throw new ConfigError("FERRY_DB_URL is remote but FERRY_DB_AUTH_TOKEN is not set");
     }
-    return { config: parseServerConfig(JSON.parse(text), path), path };
+    return { kind: "libsql", url, authToken };
   }
-  throw new Error(
-    `no server config found (looked at: ${candidates.join(", ")}). ` +
-      `Copy server/config.example.json and set FERRY_SERVER_CONFIG.`,
+
+  if (sqlitePath && sqlitePath.length > 0) {
+    return { kind: "sqlite", path: sqlitePath };
+  }
+
+  throw new ConfigError(
+    "no database configured: set FERRY_DB_URL (+ FERRY_DB_AUTH_TOKEN) for Turso, " +
+      "or FERRY_SQLITE_PATH for a local file",
   );
+}
+
+export function configFromEnv(env: EnvLike): ServerConfig {
+  const rate = Number(env.FERRY_RATE_LIMIT_PER_MINUTE ?? "");
+  const port = Number(env.PORT ?? env.FERRY_PORT ?? "");
+  return {
+    storage: storageFromEnv(env),
+    rateLimitPerMinute:
+      Number.isInteger(rate) && rate > 0 ? rate : RATE_LIMIT_PER_MINUTE,
+    host: env.FERRY_HOST?.trim() || "127.0.0.1",
+    port: Number.isInteger(port) && port > 0 ? port : 8787,
+  };
 }

@@ -1,30 +1,31 @@
-#!/usr/bin/env bun
 /**
- * ferry-server entry point. Binds to 127.0.0.1 by default; the tailnet reaches it
- * through `tailscale serve` (see deploy/).
+ * The Vercel entry.
+ *
+ * Vercel's Hono support looks for a default-exported Hono app at `src/index.ts`, so
+ * this file is deliberately nothing but wiring: read the environment, open the Turso
+ * client, hand both to the runtime-agnostic `createApp`. There is no `listen`, no port
+ * and no signal handling here — the platform owns all three.
+ *
+ * Everything that could have an opinion lives in `app.ts`, which is why the same app
+ * also runs under `standalone.ts` on a VPS and under `bun test` with no network.
  */
-import { createApp, SERVER_VERSION } from "./app.ts";
-import { loadServerConfig } from "./config.ts";
-import { FerryDb } from "./db.ts";
+import { createApp } from "./app.ts";
+import { ConfigError, configFromEnv } from "./config.ts";
+import { openLibsql } from "./storage/libsql.ts";
+import { FerryStore } from "./storage/store.ts";
 
-const { config, path } = loadServerConfig(process.argv[2]);
-const db = new FerryDb(config.database);
-const app = createApp(db, config);
+const config = configFromEnv(process.env);
 
-const server = Bun.serve({ hostname: config.host, port: config.port, fetch: app.fetch });
-
-console.log(
-  `[ferry-server] ${SERVER_VERSION} listening on http://${config.host}:${config.port}\n` +
-    `  config:   ${path}\n` +
-    `  database: ${config.database}\n` +
-    `  devices:  ${config.tokens.map((t) => `${t.deviceId} (${t.role})`).join(", ")}`,
-);
-
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.on(signal, () => {
-    console.log(`[ferry-server] ${signal}, shutting down`);
-    void server.stop(true);
-    db.close();
-    process.exit(0);
-  });
+if (config.storage.kind !== "libsql") {
+  // Falling back to a local file in a serverless function would "work" and then lose
+  // every write when the instance recycled, which is far worse than refusing to boot.
+  throw new ConfigError(
+    "the Vercel entry requires FERRY_DB_URL (Turso). " +
+      "Set it with: vercel env add FERRY_DB_URL production",
+  );
 }
+
+// Created once per instance and reused by every invocation a warm function serves.
+const store = new FerryStore(openLibsql(config.storage));
+
+export default createApp(store, config);

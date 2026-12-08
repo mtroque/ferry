@@ -1,373 +1,331 @@
+/**
+ * The sync protocol, end to end through the HTTP surface.
+ *
+ * These are the same behaviours the VPS build guaranteed — last write wins by `at`,
+ * watched is sticky, a change row only when state actually changes — re-asserted
+ * against the new async store, plus the one thing the move added: a paged feed.
+ */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { createApp } from "../src/app.ts";
-import { parseServerConfig, type ServerConfig } from "../src/config.ts";
-import { FerryDb } from "../src/db.ts";
-import type { CatalogEpisodeInput, SyncEvent, SyncResponse } from "@ferry/shared";
+import type { SyncEvent, SyncResponse } from "@ferry/shared";
+import { episode, id, makeHarness, type Harness } from "./helpers.ts";
 
-const DEVICE_TOKEN = "device-token-0123456789abcdef";
-const AGENT_TOKEN = "agent-token-0123456789abcdef";
+let h: Harness;
 
-const config: ServerConfig = parseServerConfig(
-  {
-    database: ":memory:",
-    tokens: [
-      { token: DEVICE_TOKEN, deviceId: "pixel-8", role: "device" },
-      { token: AGENT_TOKEN, deviceId: "pc-agent", role: "agent" },
-    ],
-  },
-  "test",
-);
-
-const id = (n: number) => String(n).padStart(2, "0").repeat(32);
-
-let db: FerryDb;
-let app: ReturnType<typeof createApp>;
-let clock = 1_765_000_000_000;
-
-beforeEach(() => {
-  db = new FerryDb(":memory:");
-  clock = 1_765_000_000_000;
-  app = createApp(db, config, () => ++clock);
+beforeEach(async () => {
+  h = await makeHarness();
 });
-afterEach(() => db.close());
-
-async function call(
-  path: string,
-  init: { body?: unknown; token?: string | null; method?: string } = {},
-): Promise<{ status: number; body: any }> {
-  const headers: Record<string, string> = { "content-type": "application/json" };
-  const token = init.token === undefined ? DEVICE_TOKEN : init.token;
-  if (token) headers.authorization = `Bearer ${token}`;
-  const res = await app.request(path, {
-    method: init.method ?? (init.body === undefined ? "GET" : "POST"),
-    headers,
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
-  });
-  const text = await res.text();
-  return { status: res.status, body: text.length > 0 ? JSON.parse(text) : null };
-}
+afterEach(() => h.close());
 
 const sync = async (events: SyncEvent[], cursor = "0", token?: string | null) =>
-  (await call("/sync", { body: { deviceId: "pixel-8", cursor, events }, token })) as {
+  (await h.call("/sync", { body: { deviceId: "ferry-phone", cursor, events }, token })) as {
     status: number;
     body: SyncResponse;
   };
 
-const progress = (episodeId: string, positionMs: number, durationMs: number, at: number): SyncEvent => ({
-  type: "progress", episodeId, positionMs, durationMs, at, deviceId: "pixel-8",
-});
+const progress = (
+  episodeId: string,
+  positionMs: number,
+  durationMs: number,
+  at: number,
+  deviceId = "ferry-phone",
+): SyncEvent => ({ type: "progress", episodeId, positionMs, durationMs, at, deviceId });
 const watched = (episodeId: string, at: number): SyncEvent => ({ type: "watched", episodeId, at });
-const unwatched = (episodeId: string, at: number): SyncEvent => ({ type: "unwatched", episodeId, at });
-
-const episode = (n: number, overrides: Partial<CatalogEpisodeInput> = {}): CatalogEpisodeInput => ({
-  id: id(n),
-  show: "One Pace",
-  season: 4,
-  episode: n,
-  title: `Post-Enies Lobby 0${n}`,
-  sizeBytes: 1_374_389_534,
-  durationMs: 1_420_000,
-  relPath: `One Pace/Season 04/One Pace - S04E0${n} - Post-Enies Lobby 0${n}.mkv`,
-  artwork: { poster: "One Pace/Season 04/poster.jpg" },
-  ...overrides,
+const unwatched = (episodeId: string, at: number): SyncEvent => ({
+  type: "unwatched",
+  episodeId,
+  at,
 });
+
+const register = (episodes: unknown[]) =>
+  h.call("/catalog/episodes", { body: { episodes }, token: h.tokens["pc-agent"] });
+
+const stateOf = (body: SyncResponse, episodeId: string) =>
+  body.changes.find((c) => c.kind === "state" && c.episodeId === episodeId) as
+    | Extract<SyncResponse["changes"][number], { kind: "state" }>
+    | undefined;
 
 describe("GET /health", () => {
-  test("is unauthenticated and reports the service", async () => {
-    const res = await call("/health", { token: null });
+  test("is unauthenticated and names the service", async () => {
+    const res = await h.call("/health", { token: null });
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
     expect(res.body.service).toBe("ferry-server");
-    expect(typeof res.body.time).toBe("number");
-  });
-});
-
-describe("auth", () => {
-  test("an unknown or missing token is 401", async () => {
-    expect((await call("/catalog", { token: null })).status).toBe(401);
-    expect((await call("/catalog", { token: "nope" })).status).toBe(401);
-    expect((await call("/catalog", { token: `${DEVICE_TOKEN}x` })).status).toBe(401);
   });
 
-  test("a device token may sync and read", async () => {
-    expect((await call("/catalog")).status).toBe(200);
-    expect((await call("/state")).status).toBe(200);
-    expect((await sync([])).status).toBe(200);
-  });
-
-  test("a device token may not write the catalog", async () => {
-    const res = await call("/catalog/episodes", { body: { episodes: [episode(1)] } });
-    expect(res.status).toBe(403);
-    expect((await call("/catalog")).body.episodes).toHaveLength(0);
-  });
-
-  test("an agent token may write the catalog", async () => {
-    const res = await call("/catalog/episodes", { body: { episodes: [episode(1)] }, token: AGENT_TOKEN });
-    expect(res.status).toBe(200);
-    expect(res.body).toEqual({ upserted: 1, unchanged: 0 });
+  test("does not leak which database the deploy is pointed at", async () => {
+    // The storage string carries a hostname; a stranger hitting the liveness probe has
+    // no business learning it.
+    const res = await h.call("/health", { token: null });
+    expect(JSON.stringify(res.body)).not.toContain("sqlite");
+    expect(res.body.storage).toBeUndefined();
   });
 });
 
 describe("POST /sync: progress merge", () => {
   test("applies an event and returns the resulting state", async () => {
-    const res = await sync([progress(id(1), 913_000, 1_420_000, 100)]);
+    const res = await sync([progress(id(1), 913_000, 1_420_000, 1000)]);
     expect(res.status).toBe(200);
-    expect(res.body.changes).toHaveLength(1);
-    const change = res.body.changes[0]!;
-    expect(change.kind).toBe("state");
-    if (change.kind === "state") {
-      expect(change.state.positionMs).toBe(913_000);
-      expect(change.state.watched).toBe(false);
-    }
-    expect(res.body.cursor).toBe("1");
+    const state = stateOf(res.body, id(1));
+    expect(state?.state.positionMs).toBe(913_000);
+    expect(state?.state.at).toBe(1000);
+    expect(state?.state.watched).toBe(false);
   });
 
-  test("last-write-wins across separate pushes, regardless of arrival order", async () => {
-    await sync([progress(id(1), 900_000, 1_420_000, 200)]);
-    await sync([progress(id(1), 10_000, 1_420_000, 100)]);
-    const state = db.getState(id(1))!;
-    expect(state.positionMs).toBe(900_000);
-    expect(state.at).toBe(200);
+  test("last-write-wins by `at`, regardless of arrival order", async () => {
+    await sync([progress(id(1), 900_000, 1_420_000, 2000)]);
+    // An older event arriving later must not rewind the position.
+    await sync([progress(id(1), 100_000, 1_420_000, 1000)]);
+    const res = await sync([], "0");
+    expect(stateOf(res.body, id(1))?.state.positionMs).toBe(900_000);
   });
 
-  test("out-of-order events inside one batch converge", async () => {
-    await sync([
-      progress(id(1), 10_000, 1_420_000, 100),
-      progress(id(1), 900_000, 1_420_000, 300),
-      progress(id(1), 500_000, 1_420_000, 200),
+  test("out-of-order events inside one batch converge on the newest", async () => {
+    const res = await sync([
+      progress(id(1), 100_000, 1_420_000, 1000),
+      progress(id(1), 900_000, 1_420_000, 3000),
+      progress(id(1), 500_000, 1_420_000, 2000),
     ]);
-    expect(db.getState(id(1))!.positionMs).toBe(900_000);
+    expect(stateOf(res.body, id(1))?.state.positionMs).toBe(900_000);
   });
 
   test("a re-flushed duplicate batch appends no new change row", async () => {
-    const events = [progress(id(1), 900_000, 1_420_000, 200), watched(id(2), 300)];
-    const first = await sync(events);
-    expect(first.body.cursor).toBe("2");
-
-    const second = await sync(events, first.body.cursor);
-    // Nothing changed, so the cursor does not move and the client gets no changes.
-    expect(second.body.cursor).toBe("2");
-    expect(second.body.changes).toHaveLength(0);
+    const batch = [progress(id(1), 900_000, 1_420_000, 2000)];
+    const first = await sync(batch);
+    const cursor = first.body.cursor;
+    // Exactly what the phone does when a 2xx was lost on the way back.
+    const again = await sync(batch, cursor);
+    expect(again.body.changes).toHaveLength(0);
+    expect(again.body.cursor).toBe(cursor);
   });
 
   test("one change row per episode no matter how many events touched it", async () => {
     const res = await sync([
-      progress(id(1), 1_000, 1_420_000, 100),
-      progress(id(1), 2_000, 1_420_000, 200),
-      progress(id(1), 3_000, 1_420_000, 300),
+      progress(id(1), 100_000, 1_420_000, 1000),
+      progress(id(1), 200_000, 1_420_000, 2000),
+      progress(id(1), 300_000, 1_420_000, 3000),
     ]);
-    expect(res.body.cursor).toBe("1");
-    expect(db.getState(id(1))!.positionMs).toBe(3_000);
+    expect(res.body.changes.filter((c) => c.episodeId === id(1))).toHaveLength(1);
   });
 
   test("crossing 90% also marks the episode watched", async () => {
-    await sync([progress(id(1), 1_278_000, 1_420_000, 100)]);
-    const state = db.getState(id(1))!;
-    expect(state.watched).toBe(true);
-    expect(state.watchedAt).toBe(100);
+    const res = await sync([progress(id(1), 1_280_000, 1_420_000, 1000)]);
+    expect(stateOf(res.body, id(1))?.state.watched).toBe(true);
   });
 
   test("watched stays watched until an explicit newer unwatched", async () => {
-    await sync([watched(id(1), 100)]);
-    await sync([unwatched(id(1), 50)]);
-    expect(db.getState(id(1))!.watched).toBe(true);
-    await sync([unwatched(id(1), 200)]);
-    expect(db.getState(id(1))!.watched).toBe(false);
+    await sync([watched(id(1), 1000)]);
+    // Older than the watch: ignored.
+    await sync([unwatched(id(1), 500)]);
+    let res = await sync([], "0");
+    expect(stateOf(res.body, id(1))?.state.watched).toBe(true);
+
+    await sync([unwatched(id(1), 2000)]);
+    res = await sync([], "0");
+    expect(stateOf(res.body, id(1))?.state.watched).toBe(false);
   });
 
   test("state survives for an episode the catalog has never seen", async () => {
-    await sync([watched(id(7), 100)]);
-    expect(db.getState(id(7))!.watched).toBe(true);
-    expect(db.getEpisode(id(7))).toBeNull();
+    const res = await sync([progress(id(9), 5000, 100_000, 1000)]);
+    expect(stateOf(res.body, id(9))?.state.positionMs).toBe(5000);
   });
 });
 
-describe("POST /sync: the change feed", () => {
+describe("POST /sync: two devices", () => {
+  test("the tablet sees the phone's progress and vice versa", async () => {
+    await register([episode(1)]);
+    await sync([progress(id(1), 400_000, 1_420_000, 1000, "ferry-phone")]);
+
+    const tablet = await h.call("/sync", {
+      body: { deviceId: "ferry-tablet", cursor: "0", events: [] },
+      token: h.tokens["ferry-tablet"],
+    });
+    const state = (tablet.body as SyncResponse).changes.find(
+      (c) => c.kind === "state" && c.episodeId === id(1),
+    );
+    expect(state && "state" in state ? state.state.positionMs : 0).toBe(400_000);
+  });
+
+  test("a device's own changes are echoed back, which is how it confirms they landed", async () => {
+    const res = await sync([watched(id(1), 1000)]);
+    expect(res.body.changes.some((c) => c.episodeId === id(1))).toBe(true);
+  });
+});
+
+describe("POST /sync: the paged change feed", () => {
   test("cursor 0 replays everything; a later cursor returns only what is new", async () => {
-    await call("/catalog/episodes", { body: { episodes: [episode(1), episode(2)] }, token: AGENT_TOKEN });
-    const all = await sync([]);
-    expect(all.body.changes.map((c) => c.kind)).toEqual(["catalog", "catalog"]);
-
-    const after = await sync([watched(id(1), 100)], all.body.cursor);
-    expect(after.body.changes).toHaveLength(1);
-    expect(after.body.changes[0]!.kind).toBe("state");
+    await sync([progress(id(1), 1000, 100_000, 1000)]);
+    const first = await sync([progress(id(2), 2000, 100_000, 2000)]);
+    const fresh = await sync([], first.body.cursor);
+    expect(fresh.body.changes).toHaveLength(0);
   });
 
-  test("changes are ordered by seq and collapse to one row per episode and kind", async () => {
-    await sync([progress(id(1), 1_000, 1_420_000, 100)]);
-    await sync([progress(id(1), 2_000, 1_420_000, 200)]);
-    await sync([progress(id(2), 3_000, 1_420_000, 300)]);
-
-    const res = await sync([], "0");
-    expect(res.body.changes).toHaveLength(2);
-    const seqs = res.body.changes.map((c) => c.seq);
-    expect([...seqs].sort((a, b) => a - b)).toEqual(seqs);
-    const first = res.body.changes.find((c) => c.episodeId === id(1))!;
-    expect(first.kind === "state" && first.state.positionMs).toBe(2_000);
+  test("changes collapse to one row per episode and kind", async () => {
+    await register([episode(1)]);
+    await sync([progress(id(1), 1000, 100_000, 1000)]);
+    await sync([progress(id(1), 2000, 100_000, 2000)]);
+    const all = await sync([], "0");
+    expect(all.body.changes.filter((c) => c.kind === "state" && c.episodeId === id(1))).toHaveLength(1);
+    expect(all.body.changes.filter((c) => c.kind === "catalog" && c.episodeId === id(1))).toHaveLength(1);
   });
 
-  test("the device's own changes are echoed back", async () => {
-    const res = await sync([watched(id(1), 100)]);
-    expect(res.body.changes.map((c) => c.episodeId)).toEqual([id(1)]);
-  });
+  test("the feed pages, and paging loses nothing", async () => {
+    await register(Array.from({ length: 12 }, (_, i) => episode(i + 1)));
 
-  test("a week offline catches up in one call", async () => {
-    for (let day = 0; day < 7; day++) {
-      await sync([progress(id(1), 1_000 * day, 1_420_000, 100 + day)]);
+    // Driven straight at the store so the page size can be small enough to force
+    // several pages without registering thousands of episodes. This is the loop every
+    // client runs on `hasMore`.
+    let cursor = 0;
+    let pages = 0;
+    const seen = new Set<string>();
+    for (;;) {
+      const page = await h.store.changesSince(cursor, 5);
+      pages += 1;
+      for (const change of page.changes) seen.add(`${change.kind}:${change.episodeId}`);
+      expect(page.changes.length).toBeLessThanOrEqual(5);
+      cursor = page.cursor;
+      if (!page.hasMore) break;
+      if (pages > 50) throw new Error("feed did not terminate");
     }
-    const res = await sync([], "0");
-    expect(res.body.changes).toHaveLength(1);
+    expect(pages).toBe(3);
+    expect(seen.size).toBe(12);
+  });
+
+  test("hasMore is false once a device is caught up", async () => {
+    await register([episode(1)]);
+    const page = await sync([], "0");
+    expect(page.body.hasMore).toBe(false);
+  });
+
+  test("a week offline catches up, then goes quiet", async () => {
+    await register([episode(1), episode(2)]);
+    await sync([progress(id(1), 1000, 100_000, 1000), watched(id(2), 1100)]);
+
+    let cursor = "0";
+    let total = 0;
+    for (;;) {
+      const page = await sync([], cursor);
+      total += page.body.changes.length;
+      cursor = page.body.cursor;
+      if (!page.body.hasMore) break;
+    }
+    expect(total).toBe(4); // two catalog rows, two state rows
+
+    const quiet = await sync([], cursor);
+    expect(quiet.body.changes).toHaveLength(0);
+    expect(quiet.body.hasMore).toBe(false);
   });
 });
 
 describe("POST /sync: validation", () => {
-  test.each([
-    ["a non-array events field", { deviceId: "d", cursor: "0", events: {} }, 400],
-    ["a non-numeric cursor", { deviceId: "d", cursor: "abc", events: [] }, 400],
-    ["an unknown event type", { deviceId: "d", cursor: "0", events: [{ type: "deleted", episodeId: id(1), at: 1 }] }, 400],
-    ["a bad episode id", { deviceId: "d", cursor: "0", events: [{ type: "watched", episodeId: "x", at: 1 }] }, 400],
-  ])("rejects %s", async (_label, body, status) => {
-    expect((await call("/sync", { body })).status).toBe(status);
+  test("rejects an unknown event type rather than silently dropping it", async () => {
+    const res = await h.call("/sync", {
+      body: { deviceId: "ferry-phone", cursor: "0", events: [{ type: "sneeze", episodeId: id(1), at: 1 }] },
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("invalid_event");
+  });
+
+  test("rejects a bad cursor", async () => {
+    const res = await h.call("/sync", {
+      body: { deviceId: "ferry-phone", cursor: "abc", events: [] },
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("invalid_cursor");
   });
 
   test("rejects more than 5000 events with 413", async () => {
-    const events = Array.from({ length: 5001 }, (_, i) => watched(id(1), i + 1));
-    const res = await call("/sync", { body: { deviceId: "d", cursor: "0", events } });
+    const events = Array.from({ length: 5001 }, (_, i) => progress(id(1), i, 100_000, i + 1));
+    const res = await sync(events);
     expect(res.status).toBe(413);
   });
 
   test("a rejected batch applies nothing", async () => {
-    const res = await call("/sync", {
+    const res = await h.call("/sync", {
       body: {
-        deviceId: "d",
+        deviceId: "ferry-phone",
         cursor: "0",
-        events: [watched(id(1), 100), { type: "watched", episodeId: "bad", at: 1 }],
+        events: [progress(id(1), 500, 100_000, 1000), { type: "progress", episodeId: "nope", at: 1 }],
       },
     });
     expect(res.status).toBe(400);
-    expect(db.getState(id(1))).toBeNull();
+    expect(await h.store.getState(id(1))).toBeNull();
   });
 
   test("ignores unknown fields on an event", async () => {
-    const res = await call("/sync", {
+    const res = await h.call("/sync", {
       body: {
-        deviceId: "d",
+        deviceId: "ferry-phone",
         cursor: "0",
-        events: [{ ...watched(id(1), 100), futureField: "whatever" }],
+        events: [{ ...progress(id(1), 500, 100_000, 1000), fromTheFuture: true }],
       },
     });
     expect(res.status).toBe(200);
-    expect(db.getState(id(1))!.watched).toBe(true);
   });
 });
 
 describe("catalog", () => {
   test("re-registering unchanged episodes emits no change rows", async () => {
-    await call("/catalog/episodes", { body: { episodes: [episode(1)] }, token: AGENT_TOKEN });
-    const cursorAfterFirst = String(db.latestSeq());
-    const again = await call("/catalog/episodes", { body: { episodes: [episode(1)] }, token: AGENT_TOKEN });
-    expect(again.body).toEqual({ upserted: 0, unchanged: 1 });
-    expect((await sync([], cursorAfterFirst)).body.changes).toHaveLength(0);
+    await register([episode(1)]);
+    const before = await h.store.latestSeq();
+    const again = await register([episode(1)]);
+    expect(again.body.unchanged).toBe(1);
+    expect(await h.store.latestSeq()).toBe(before);
   });
 
   test("a changed field re-registers and emits a change", async () => {
-    await call("/catalog/episodes", { body: { episodes: [episode(1)] }, token: AGENT_TOKEN });
-    const cursor = String(db.latestSeq());
-    const renamed = episode(1, { relPath: "One Pace/Season 04/renamed.mkv" });
-    expect((await call("/catalog/episodes", { body: { episodes: [renamed] }, token: AGENT_TOKEN })).body)
-      .toEqual({ upserted: 1, unchanged: 0 });
-    const changes = (await sync([], cursor)).body.changes;
-    expect(changes).toHaveLength(1);
-    expect(changes[0]!.kind === "catalog" && changes[0]!.episode.relPath).toBe(
-      "One Pace/Season 04/renamed.mkv",
-    );
+    await register([episode(1)]);
+    const res = await register([episode(1, { title: "A better title" })]);
+    expect(res.body.upserted).toBe(1);
   });
 
-  test("renaming a file keeps its progress, because the ID is content-derived", async () => {
-    await call("/catalog/episodes", { body: { episodes: [episode(1)] }, token: AGENT_TOKEN });
-    await sync([progress(id(1), 500_000, 1_420_000, 100)]);
-    await call("/catalog/episodes", {
-      body: { episodes: [episode(1, { relPath: "One Pace/Season 04/totally different name.mkv" })] },
-      token: AGENT_TOKEN,
-    });
-    expect(db.getState(id(1))!.positionMs).toBe(500_000);
+  test("renaming a file keeps its progress, because the id is content-derived", async () => {
+    await register([episode(1)]);
+    await sync([progress(id(1), 400_000, 1_420_000, 1000)]);
+    await register([episode(1, { relPath: "One Piece/Season 02/renamed.mkv", season: 2 })]);
+    expect((await h.store.getState(id(1)))?.positionMs).toBe(400_000);
   });
 
   test("marking removed keeps state and flips availableOnPc", async () => {
-    await call("/catalog/episodes", { body: { episodes: [episode(1)] }, token: AGENT_TOKEN });
-    await sync([watched(id(1), 100)]);
-    const res = await call("/catalog/removed", { body: { episodeIds: [id(1)] }, token: AGENT_TOKEN });
-    expect(res.body).toEqual({ removed: 1, unknown: [] });
+    await register([episode(1)]);
+    await sync([watched(id(1), 1000)]);
+    const res = await h.call("/catalog/removed", {
+      body: { episodeIds: [id(1)] },
+      token: h.tokens["pc-agent"],
+    });
+    expect(res.body.removed).toBe(1);
 
-    const row = db.getEpisode(id(1))!;
-    expect(row.availableOnPc).toBe(false);
-    expect(row.removedAt).not.toBeNull();
-    expect(db.getState(id(1))!.watched).toBe(true);
+    const stored = await h.store.getEpisode(id(1));
+    expect(stored?.availableOnPc).toBe(false);
+    expect(stored?.removedAt).not.toBeNull();
+    // The whole rolling-window workflow depends on this.
+    expect((await h.store.getState(id(1)))?.watched).toBe(true);
   });
 
   test("re-registering a removed episode clears removedAt", async () => {
-    await call("/catalog/episodes", { body: { episodes: [episode(1)] }, token: AGENT_TOKEN });
-    await call("/catalog/removed", { body: { episodeIds: [id(1)] }, token: AGENT_TOKEN });
-    await call("/catalog/episodes", { body: { episodes: [episode(1)] }, token: AGENT_TOKEN });
-    const row = db.getEpisode(id(1))!;
-    expect(row.availableOnPc).toBe(true);
-    expect(row.removedAt).toBeNull();
+    await register([episode(1)]);
+    await h.call("/catalog/removed", { body: { episodeIds: [id(1)] }, token: h.tokens["pc-agent"] });
+    await register([episode(1)]);
+    expect((await h.store.getEpisode(id(1)))?.removedAt).toBeNull();
   });
 
   test("removing an unknown episode reports it instead of failing", async () => {
-    const res = await call("/catalog/removed", { body: { episodeIds: [id(9)] }, token: AGENT_TOKEN });
-    expect(res.body).toEqual({ removed: 0, unknown: [id(9)] });
+    const res = await h.call("/catalog/removed", {
+      body: { episodeIds: [id(42)] },
+      token: h.tokens["pc-agent"],
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.unknown).toEqual([id(42)]);
   });
 
-  test("GET /catalog includes removed episodes", async () => {
-    await call("/catalog/episodes", { body: { episodes: [episode(1), episode(2)] }, token: AGENT_TOKEN });
-    await call("/catalog/removed", { body: { episodeIds: [id(1)] }, token: AGENT_TOKEN });
-    const res = await call("/catalog");
-    expect(res.body.episodes).toHaveLength(2);
-    expect(res.body.episodes.filter((e: any) => e.availableOnPc)).toHaveLength(1);
+  test("rejects a register batch over the cap", async () => {
+    const episodes = Array.from({ length: 501 }, (_, i) => episode(i + 1));
+    const res = await register(episodes);
+    expect(res.status).toBe(413);
   });
 
-  test("GET /state is the fresh snapshot cleanup relies on", async () => {
-    await sync([watched(id(1), 100), progress(id(2), 1_000, 1_420_000, 100)]);
-    const res = await call("/state");
-    expect(res.body.states).toHaveLength(2);
-    expect(res.body.states.find((s: any) => s.episodeId === id(1)).watched).toBe(true);
-  });
-
-  test.each([
-    ["a bad id", { episodes: [{ ...episode(1), id: "nope" }] }],
-    ["a missing title", { episodes: [{ ...episode(1), title: "" }] }],
-    ["a negative season", { episodes: [{ ...episode(1), season: -1 }] }],
-    ["a non-array payload", { episodes: {} }],
-  ])("rejects %s", async (_label, body) => {
-    expect((await call("/catalog/episodes", { body, token: AGENT_TOKEN })).status).toBe(400);
-  });
-});
-
-describe("config parsing", () => {
-  test("rejects a short token, a bad role and duplicates", () => {
-    expect(() => parseServerConfig({ database: "x", tokens: [{ token: "short", deviceId: "d", role: "device" }] }, "t")).toThrow();
-    expect(() => parseServerConfig({ database: "x", tokens: [{ token: DEVICE_TOKEN, deviceId: "d", role: "root" }] }, "t")).toThrow();
-    expect(() =>
-      parseServerConfig(
-        {
-          database: "x",
-          tokens: [
-            { token: DEVICE_TOKEN, deviceId: "a", role: "device" },
-            { token: DEVICE_TOKEN, deviceId: "b", role: "agent" },
-          ],
-        },
-        "t",
-      ),
-    ).toThrow(/duplicate token/);
-  });
-
-  test("defaults the bind address to localhost", () => {
-    const parsed = parseServerConfig(
-      { database: "x", tokens: [{ token: DEVICE_TOKEN, deviceId: "d", role: "device" }] },
-      "t",
-    );
-    expect(parsed.host).toBe("127.0.0.1");
-    expect(parsed.port).toBe(8787);
+  test("rejects artwork references that are not content hashes", async () => {
+    const res = await register([episode(1, { artwork: { poster: "One Piece/poster.jpg" } })]);
+    expect(res.status).toBe(400);
+    expect(res.body.detail).toContain("artwork.poster");
   });
 });

@@ -1,4 +1,7 @@
 export * from "./types.ts";
+export * from "./devices.ts";
+export * from "./artwork.ts";
+export * from "./window.ts";
 export * from "./episode-id.ts";
 export * from "./sync.ts";
 export * from "./naming.ts";

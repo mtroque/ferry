@@ -1,15 +1,18 @@
 {
   "name": "@ferry/server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "bun run src/index.ts",
-    "dev": "bun --watch run src/index.ts",
+    "start": "bun run src/standalone.ts",
+    "dev": "bun --watch run src/standalone.ts",
+    "migrate": "bun run scripts/migrate.ts",
+    "device": "bun run scripts/provision-device.ts",
     "test": "bun test"
   },
   "dependencies": {
     "@ferry/shared": "workspace:*",
+    "@libsql/client": "^0.15.9",
     "hono": "^4.6.14"
   }
 }

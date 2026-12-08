@@ -1,17 +1,22 @@
 /** Wire types shared by server, agent and (by hand-mirroring) the Android app. */
 
-export type DeviceRole = "device" | "agent";
-
 // ---------------------------------------------------------------------------
 // Catalog
 // ---------------------------------------------------------------------------
 
+/**
+ * Artwork references.
+ *
+ * These are **artwork ids** — `sha256` of the stored JPEG bytes — not paths. The bytes
+ * live on the server so the library is browsable with the PC off, and the hash makes
+ * them immutable, dedupable and cacheable for ever. See `artwork.ts`.
+ */
 export interface ArtworkRefs {
-  /** Library-relative path to the season poster, if one exists. */
+  /** Season poster, 2:3. Shared by every episode of the season. */
   poster?: string;
-  /** Library-relative path to the season thumb, if one exists. */
+  /** Season thumb, 16:9. */
   thumb?: string;
-  /** Library-relative path to an episode-specific still, if one exists. */
+  /** Episode-specific still, 16:9. */
   still?: string;
 }
 
@@ -56,10 +61,6 @@ export interface CatalogRemovedRequest {
 export interface CatalogRemovedResponse {
   removed: number;
   unknown: string[];
-}
-
-export interface CatalogResponse {
-  episodes: CatalogEpisode[];
 }
 
 // ---------------------------------------------------------------------------
@@ -119,10 +120,14 @@ export interface SyncResponse {
   cursor: string;
   serverTime: number;
   changes: SyncChange[];
-}
-
-export interface StateResponse {
-  states: EpisodeState[];
+  /**
+   * More changes are waiting past `cursor`: call again straight away.
+   *
+   * A full catch-up used to be one unbounded response. On Vercel a function response
+   * is capped at 4.5 MB, so the feed is paged and the client loops until this is false.
+   * The cursor was already "the last seq you saw", so paging needed no new concept.
+   */
+  hasMore: boolean;
 }
 
 export interface HealthResponse {
@@ -130,6 +135,8 @@ export interface HealthResponse {
   service: string;
   version: string;
   time: number;
+  /** Which storage backend answered. Useful when a deploy points at the wrong DB. */
+  storage?: string;
 }
 
 export interface ApiError {
@@ -137,4 +144,27 @@ export interface ApiError {
   detail?: string;
 }
 
+// ---------------------------------------------------------------------------
+// Limits
+//
+// A public endpoint needs a ceiling on everything, and Vercel caps both the request
+// body and the response at 4.5 MB, so these are correctness bounds rather than taste.
+// ---------------------------------------------------------------------------
+
+/** Events in one push. A month of aggressive offline watching is far under this. */
 export const MAX_EVENTS_PER_SYNC = 5000;
+
+/** Changes in one sync response. The client loops on `hasMore`. */
+export const MAX_CHANGES_PER_SYNC = 500;
+
+/** Episodes in one catalog register call. The agent chunks a big scan. */
+export const MAX_EPISODES_PER_REGISTER = 500;
+
+/** Episode ids in one removal call. */
+export const MAX_REMOVED_PER_CALL = 2000;
+
+/** Hard body cap for JSON endpoints, enforced before parsing. */
+export const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
+
+/** Requests per device per minute, across every endpoint. */
+export const RATE_LIMIT_PER_MINUTE = 120;
