@@ -1,18 +1,27 @@
 # tsnet-android
 
 A Go module that embeds a Tailscale node in the ferry APK and exposes it as a local HTTP
-proxy. The phone has **no Tailscale app installed**; this is what makes the APK itself a
-tailnet member.
+proxy. Neither device has the Tailscale app installed; this is what makes each APK a
+tailnet member in its own right, under its own hostname — `ferry-phone`,
+`ferry-tablet` — set from the device id at enrollment.
+
+Only **video** goes through here. Sync and artwork go straight out to the server on the
+public internet, so browsing and syncing keep working with the node stopped or logged
+out. The app routes per host; see `net/FerryHttp.kt`.
 
 ```
 ┌──────────────── APK ────────────────┐
-│  Kotlin                             │       tailnet
-│   OkHttp ──proxy──► 127.0.0.1:PORT ─┼───► server (VPS)  :8787
-│                      (this module)  │     agent  (PC)   :8788
-│                        tsnet.Server │
-│                        state: filesDir/tsnet
-└─────────────────────────────────────┘
+│  Kotlin                             │
+│   OkHttp ─┬─proxy─► 127.0.0.1:PORT ─┼─ tailnet ─► agent (the PC) :8788
+│           │          (this module)  │             video only
+│           │            tsnet.Server │
+│           │            state: filesDir/tsnet
+│           └─direct ─────────────────┼─ internet ─► server (Vercel)
+└─────────────────────────────────────┘             sync + artwork
 ```
+
+The node is started only when something needs the PC — a download check — and stopped
+afterwards, so it costs no battery while you are just browsing.
 
 ## API
 
@@ -67,7 +76,7 @@ and the app starts the node and routes its HTTP client through the proxy in
 [`TsnetProxy.kt`](../android/app/src/main/java/dev/ferry/app/net/TsnetProxy.kt):
 
 ```kotlin
-val addr = Tsnetferry.start(File(context.filesDir, "tsnet").absolutePath, "ferry-phone", authKey)
+val addr = Tsnetferry.start(File(context.filesDir, "tsnet").absolutePath, hostname, authKey)
 val (host, port) = addr.split(":")
 val client = OkHttpClient.Builder()
     .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(host, port.toInt())))
@@ -96,22 +105,28 @@ pass it as `authKey`. Tag the node so ACLs can talk about it:
 // Tailscale ACL
 {
   "tagOwners": {
-    "tag:ferry-phone":  ["autogroup:admin"],
-    "tag:ferry-server": ["autogroup:admin"],
+    // One tag for both the phone and the tablet: they want identical access, and a tag
+    // each would be two rules to keep in step for no gain.
+    "tag:ferry-device": ["autogroup:admin"],
     "tag:ferry-pc":     ["autogroup:admin"]
   },
   "acls": [
-    // the phone may reach the state server and the PC's file server, nothing else
+    // The devices may reach the PC's file server and nothing else. There is no server
+    // node here: sync and artwork go over the internet, which is what keeps them
+    // working while the tailnet is down.
     {
       "action": "accept",
-      "src":    ["tag:ferry-phone"],
-      "dst":    ["tag:ferry-server:443,8787", "tag:ferry-pc:443,8788"]
+      "src":    ["tag:ferry-device"],
+      "dst":    ["tag:ferry-pc:443,8443,8788"]
     },
     // my own devices keep full access
     { "action": "accept", "src": ["autogroup:member"], "dst": ["*:*"] }
   ]
 }
 ```
+
+Both devices can share one reusable tagged auth key, because each node still takes its
+own hostname.
 
 A tagged node is not tied to a user's expiry, so the APK does not stop working in 90
 days. Auth keys themselves do expire (90 days maximum), so a rotation still has to

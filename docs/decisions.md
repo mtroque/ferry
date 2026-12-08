@@ -51,22 +51,181 @@ every time the PC slept.
 stamps `removedAt`. Re-downloading a season later restores a library where everything is
 already correctly watched — which is the whole rolling-window workflow.
 
-## Server
+## Hosting
 
-**Bun + Hono + `bun:sqlite`, one file, WAL mode.** As specified. `synchronous = NORMAL`
-with WAL: the worst case is losing the last few seconds of progress on a VPS hard-kill,
-against a measurable write-rate gain on cheap disks.
+**The server runs on Vercel, not a VPS.** As specified. One fewer machine to patch, and
+the catalog ends up somewhere both devices reach without either being on a particular
+network. What it cost: no persistent disk, a 4.5 MB cap on both request and response,
+and a public endpoint. Each of those forced a real change, recorded below.
 
-**Token list in config, no user model.** Each token maps to a `deviceId` and a role
-(`device` or `agent`). Only `agent` may write the catalog, so a compromised phone token
-cannot rewrite the library. Rejected: a single shared secret (no way to revoke one
-device), and real accounts (there is exactly one user).
+**Node runtime, not Bun.** Vercel detects Hono and builds it for the Node runtime with
+no configuration; Bun is opt-in via `bunVersion` and is the less-travelled path. The
+brief said to check rather than assume Bun works, and the answer was that Node is what
+Vercel supports best here. Nothing in the server depends on Bun except `standalone.ts`
+and the tests.
 
-**`/health` is unauthenticated.** It is a liveness probe and leaks only a version
-string. Everything else requires a token.
+**`sin1`, single region.** The Hobby plan allows exactly one function region, which is
+all this needs. The database is in `aws-ap-southeast-1`, also Singapore, so the function
+and its data are next door and an interactive transaction costs single-digit
+milliseconds.
 
-**5000 events per push, `413` beyond that.** A month of aggressive offline watching is
-well under that; anything above it is a bug or a loop.
+**The server has its own `tsconfig.json`.** Vercel typechecks from the project root
+directory, which is `server/`, not the repo root — without one it compiled against bare
+ESNext and failed on `console` and `Response`. Found by running `vercel build` locally
+rather than at deploy time, which is the only reason it is not a deployment story.
+
+## Database
+
+**Turso (libSQL), not Neon Postgres.** The comparison, on the four criteria that
+mattered:
+
+*Correctness of the change feed.* The sync cursor means "every change with `seq` greater
+than this". That is only sound if a committed higher `seq` implies every lower `seq` has
+committed too. SQLite serialises writers, so it holds. With a Postgres sequence it does
+not: transaction A can take `seq = 5`, B take `6`, and B commit first — a reader landing
+between the two commits stores cursor 6 and never sees 5. With three devices syncing
+concurrently that is a real lost update, not a theoretical one. It is fixable on
+Postgres (serialise the feed through a counter row), but that is hand-rolling what
+SQLite already guarantees.
+
+*The local and test story.* Turso is SQLite, so the tests run against `bun:sqlite` on
+`:memory:` with no network, no containers and no credentials — executing the *same SQL
+statements* production executes, not a translation of them. Neon would have meant PGlite
+or Docker, and a second dialect to keep honest.
+
+*Free tier.* Turso: 5 GB, 500M row reads, 10M row writes. Neon: 0.5 GB with compute-hour
+limits and autosuspend. ferry's whole dataset including artwork is tens of megabytes, so
+neither is binding — but the artwork-in-the-database decision below is only comfortable
+on the larger one.
+
+*Latency from Singapore.* A wash: both offer a Singapore region.
+
+The one real point in Neon's favour was that it is provisionable end-to-end through the
+Vercel Marketplace with no second login, where Turso needs either a CLI login or a
+one-time browser acceptance of its terms. That is a one-off setup cost, and it did not
+outweigh a feed that is correct by construction and a test suite that needs no network.
+
+**No ORM or query builder.** Drizzle was considered and rejected. Both drivers are
+SQLite, so the SQL needs no translation, no dialect parameterisation and no generation —
+an ORM would add a dependency, a schema DSL and a migration toolchain to produce the
+statements that are already written. The existing "no runtime dependency beyond Hono"
+rule survives with one addition, `@libsql/client`.
+
+**Storage is a driver interface, not a repository abstraction.** `Db` is three methods:
+execute, interactive transaction, close. All the ferry logic lives once in `FerryStore`
+above it, so there is exactly one implementation of the merge rules and the two drivers
+are thin. Rejected: a storage interface at the domain level, which would have meant two
+implementations of the interesting code and a test suite that only ever exercised one.
+
+**Interactive transactions, not statement batches.** The merge rules are
+read-then-write, so a batch of independent statements would let two devices syncing the
+same episode read the same row and one lose. Both drivers take a write lock for the
+duration instead. It costs a few round trips, all intra-region, which three devices can
+easily afford.
+
+**Reads are batched; writes are not.** Every operation over a set of episodes does one
+`IN (…)` query and merges in JavaScript. On a VPS the database was in-process and a
+query per episode was free; over HTTP it is not, and a catch-up that was 500 round trips
+would have been unusable.
+
+**Migrations are an ordered, idempotent list, run explicitly.** Not on a cold start:
+every warm instance would race to alter the schema, and a failure would present as a
+dead endpoint instead of a failed command. The standalone entry does run them at
+startup, because there it really is one process.
+
+## Security on a public endpoint
+
+**One credential per device, hashed, constant-time.** As specified. A token is
+`<deviceId>.<secret>`: the id half is an indexed lookup so verification is one row read
+and the id is safe to log, the secret half is 32 CSPRNG bytes. Rejected: a token list in
+config (no per-device revocation), and a single shared secret (the thing the brief rules
+out).
+
+**sha256, not bcrypt or argon2.** The secret is 256 bits of random, not a password, so
+there is no dictionary for a slow hash to defend against — and a deliberately slow hash
+on every request to a serverless function is latency bought for nothing.
+
+**Every auth failure returns the same 401.** Missing, malformed, unknown, revoked and
+wrong-secret are distinguished in the log and nowhere else.
+
+**A revoked device id can never be reused.** The row stays. Otherwise revoking a stolen
+phone and re-enrolling it under the same name would hand the thief's credential back its
+identity in the logs.
+
+**A device cannot revoke its own credential.** Honouring it would lock the agent out of
+the endpoint that manages credentials.
+
+**Enrollment codes, not hand-made tokens.** The brief allowed either. Enrollment won
+because it stayed genuinely small — one table, two endpoints — and because it removes
+the step where a 43-character secret is read off a terminal and typed into a phone,
+which is the step where secrets end up in clipboards and note apps. Ten characters from
+a Crockford-style alphabet with no `I`, `L`, `O` or `U`; single-use, 15-minute expiry;
+the claim is an `UPDATE … WHERE redeemed_at IS NULL`, so two devices racing on one code
+cannot both win. An unknown code and a used code return the identical message so codes
+cannot be probed, and a malformed device id is rejected *before* the code is spent so a
+typo does not cost another trip to the PC.
+
+**The first credential is provisioned directly against the database.** Minting an
+enrollment code needs an agent credential, so enrollment cannot bootstrap itself. One
+script, run once.
+
+**Rate limiting is a fixed window in the database.** A serverless function keeps nothing
+between invocations, so the counter has to be stored. A fixed window rather than a
+sliding one: one read and one upsert per request, and its worst case — up to twice the
+limit across a boundary — is irrelevant for three devices. Unauthenticated enrollment is
+bucketed by client address instead.
+
+**`/health` stays unauthenticated but says less.** It is a liveness probe and the one
+route a stranger can reach, so it no longer names the storage backend. It also touches
+no database, which is what lets it answer before migrations have run.
+
+**Deployment Protection is supported, not required.** Per-device credentials are the
+real wall; the bypass header is plumbed through the agent and both apps so the platform
+wall can be switched on as a second one.
+
+## The protocol
+
+**The sync feed is paged.** Forced by the 4.5 MB response cap, but it needed no new
+concept: the cursor was already "the last seq you saw", so the server caps the page and
+adds `hasMore`. Dropping a superseded change from an earlier page costs nothing, because
+changes carry resulting state rather than events.
+
+**`GET /catalog` and `GET /state` are gone.** Both were unbounded snapshots, which a
+capped response cannot promise, and both duplicated what the paged feed already does
+from cursor `"0"`. One catch-up path, bounded everywhere. `cleanup` drains the same feed
+the devices do — and still deletes nothing if any page fails, which is why `syncAll` has
+no best-effort mode.
+
+## Artwork
+
+**Artwork lives in the database, not Vercel Blob.** The brief said whichever is simpler,
+and the database is: no second service, no second credential, no public URLs to think
+about, and it is covered by the same per-device auth as everything else. Blob would have
+been the answer at a hundred times the volume.
+
+**Content-addressed by sha256 of the compressed bytes.** One decision that pays three
+times: a season poster shared by 24 episodes is stored and transferred once; the agent
+asks which hashes are missing and uploads only those, so a re-run that changed nothing
+transfers nothing; and a device caches by hash for ever, because bytes under a hash
+cannot change. The alternative — keying by `show/season/kind` — needs invalidation,
+which is the part of image caching that actually goes wrong.
+
+**The server verifies uploads against their own name.** A corrupted transfer cannot be
+stored under a good hash.
+
+**Budgets: 600×900 posters at 120 KB, 480×270 thumbs at 48 KB, 256 KB hard cap.** The
+agent steps JPEG quality down until it meets the target and skips anything still over
+the cap with a warning. These are enforcement, not taste: the request cap is 4.5 MB and
+the free tier is 5 GB.
+
+**Derivatives are cached in the state directory under their hash.** A failed upload
+retries on the next run without re-encoding, and nothing extra is ever written into the
+media tree.
+
+**The agent no longer serves artwork.** Serving it from the PC meant the library looked
+empty precisely when the PC was off, which is the case the whole design exists to
+handle. Two sources for the same image, and the one that worked depended on whether the
+PC happened to be awake.
 
 ## Agent
 
@@ -90,6 +249,27 @@ unlinking the source.
 **The undo manifest is written before the first move and flushed after each one.** A
 crash mid-run still leaves a usable manifest. Rejected: writing it at the end, where a
 crash leaves exactly the mess undo exists for.
+
+**The device id is derived from the token, not configured separately.** A token's lookup
+half *is* the device id, so two places to keep in step would be one too many. A token
+that is not `<device-id>.<secret>` is rejected when the config loads, where the error
+can name the file, rather than as an opaque 401 later.
+
+**`ferry-agent daemon` replaced "run serve as a service and remember to scan".** The two
+commands were always run together and the second was always the one forgotten — a
+torrent that finished while the PC was off sat unregistered until I noticed the tablet
+could not see it, and the symptom pointed nowhere near the cause. The daemon is
+deliberately *not* a maintenance daemon: `maintain` moves files and has a model in the
+loop, so it stays explicitly triggered, and the worst a bug in the daemon can do is
+register an episode twice.
+
+**A daemon re-scan that fails is a warning, not a crash.** The file server staying up is
+the useful half, and the server being briefly unreachable is the normal case this whole
+system is designed around.
+
+**Concurrency in `serve` is left to Bun.** Each request opens its own `Bun.file` slice
+and streams it, so the phone and the tablet pulling different episodes — or the same one
+— share no handle, cursor or lock. The only shared state is the read-only episode index.
 
 ## Maintenance
 
@@ -149,8 +329,8 @@ ImageMagick composition is lossless until the final JPEG.
 
 ## Cleanup
 
-**State is fetched fresh from `GET /state` at run time; an unreachable server deletes
-nothing.** As specified, and the failure mode is "deleted nothing", never "deleted
+**State is fetched fresh at run time by draining the change feed; an unreachable server
+deletes nothing.** As specified, and the failure mode is "deleted nothing", never "deleted
 something optimistically".
 
 **A season folder is deleted only when every episode in it is watched** — judged on the
@@ -183,9 +363,86 @@ otherwise indistinguishable from a good file until playback fails.
 **Resume 3 s before the saved position**, save every 10 s and on pause/background/exit,
 mark watched at the shared 90% threshold. As specified.
 
-**All HTTP goes through one `FerryHttp` interface.** The tsnet proxy is the production
-implementation; a direct-LAN one is used during development. Hiding it behind an
-interface is what makes the app testable without a tailnet.
+**Routing is per host, not per setting.** An OkHttp `ProxySelector` sends agent-host
+requests through the tsnet proxy and everything else straight out. The old "route
+everything through tsnet" switch is gone: with state in the cloud and video on the
+tailnet, a single global toggle can only ever be wrong for one of them, and the way it
+would be wrong is that sync stops working whenever the tailnet is down — which is the
+property the whole move exists to protect.
+
+**An agent request with no tailnet fails against a closed local port.** Not `NO_PROXY`.
+A tailnet name can resolve publicly, so falling back to a direct connection could send
+a request for my media server out over the ordinary internet. Failing instantly and
+locally is safe, and is indistinguishable to the caller from "the PC is off", which the
+app already handles everywhere.
+
+**tsnet starts on demand and stops afterwards.** Only a download check brings it up — a
+button in the app, or the periodic WorkManager check. Browsing and syncing never do, so
+the node is off the battery budget except when it is actually earning its place.
+
+**One rule for the download window, mirrored in Kotlin and tested twice.** The target
+set is the next 20 unwatched episodes of each show in show order, recomputed after every
+sync. `DownloadWindow.kt` mirrors `window.ts` and `DownloadWindowTest.kt` asserts the
+same cases as `window.test.ts`, because a disagreement between the two would mean the
+phone and the tablet quietly hold different episodes — the kind of bug that is invisible
+until a train journey.
+
+**The window is per show, not global.** 20 episodes of each show rather than 20 across
+the library, so starting a second show does not silently evict the first.
+
+**A flat count, not a season-relative rule.** The earlier shape was "all unwatched
+episodes remaining in the current season, plus the first 5 of the next". It needed the
+concept of a current season, behaved very differently at the start and end of a season
+(a 24-episode season meant 24 downloads on Monday and 5 on Sunday), and degraded badly
+on shows with uneven seasons. "The next 20" needs no season concept at all, keeps the
+device's storage use roughly constant, and crosses season boundaries without a special
+case — the boundary is simply not interesting to it.
+
+**Episodes deleted from the PC are skipped by the window, not counted by it.** Those
+bytes are gone for good, so counting them would park the window on top of a hole and
+stop it ever filling. In practice the two readings coincide: `cleanup` only deletes
+fully watched seasons, which are excluded anyway.
+
+**Pruning is the window rule applied, not its own policy.** "Delete anything held that
+is not in the target set" covers both cases the brief names — a watched episode, and an
+episode in a season the window has moved past — with one rule instead of two that can
+disagree. `pruneWatched()` survives as the name of that operation.
+
+**Low storage downloads in show order as far as it fits, and says so.** A later episode
+is never taken ahead of an earlier one that did not fit, because that would mean
+watching out of order. The shortfall is reported for the *whole* target set, not just
+the first episode that missed, so the notice says something actionable.
+
+**Downloads moved from WorkManager to a foreground service.** WorkManager was the wrong
+shape: OEM battery management kills background workers, and a season is tens of
+gigabytes. WorkManager still decides *whether* to start the service, which is the part
+it is good at.
+
+**The manual download flow is gone; "Remove" stayed.** With the window automatic, a
+per-episode "download now" button had nothing to do that waiting would not. A per-episode
+remove is two lines and is occasionally what you want on a full device, so it stayed —
+the window will fetch it again if it is still wanted.
+
+**Opening an episode syncs first, when online.** Otherwise picking up the tablet after
+watching on the phone resumes from wherever the tablet last was, and then overwrites the
+good position with the older one. It is best-effort: if the sync fails the local row is
+still the best answer, and the merge rules mean a later flush cannot rewind anything.
+
+**Adaptive layout from `BoxWithConstraints`, not the window-size-class library.** The
+decision is a single threshold on width and the official breakpoint is one number
+(600dp); measuring the pane ferry actually draws into is more correct than measuring the
+window when the layout is already nested, and it avoids a dependency for arithmetic.
+
+**The player pins no orientation.** It used to be `sensorLandscape`. The surface
+letterboxes to its own aspect ratio, so portrait, landscape and a tablet's larger window
+are just different surface sizes — and forcing landscape on a tablet in a stand is
+actively wrong.
+
+**The artwork cache is hand-rolled.** Keyed by content hash, so an entry can never go
+stale: no revalidation, no expiry, no invalidation path. Those are the hard parts of
+image caching, and content addressing removes all three. What is left is a file read, a
+fetch on miss, and one mutex so twenty rows sharing a poster issue one request — less
+code than configuring a library would have been.
 
 ## tsnet-android
 
@@ -206,9 +463,15 @@ snippet is documented as the unattended alternative.
 at the root, and `shared` is consumed as source — no build step, so the agent and server
 always run the same code the tests ran.
 
-**No runtime dependency beyond Hono.** Everything else (CRC32, JSON Schema validation,
-NFO writing, config parsing) is a few dozen lines of code that will still build in five
-years.
+**No runtime dependency beyond Hono and `@libsql/client`.** Everything else (CRC32, JSON
+Schema validation, NFO writing, config parsing, the artwork cache, the download-window
+rule) is a few dozen lines of code that will still build in five years. The database
+client is the one addition the hosting move required.
+
+**Shared rules live in `packages/shared` and are hand-mirrored into Kotlin.** The
+episode ID, the watched threshold and now the download window. Each mirror is pinned by
+a test asserting the same cases on both sides — the alternative, generating Kotlin from
+TypeScript, is a build step and a code generator to maintain for three small modules.
 
 ## What this starter does not do yet
 
@@ -220,13 +483,15 @@ Named here rather than left as a surprise:
 * **No Android UI tests and no instrumented tests.** The unit tests cover the ID
   vectors, the playback policy and the Room queue; the Compose screens are only
   verified by compiling.
-* **The auto-delete-watched setting is manual.** The toggle and `pruneWatched()` exist
-  and are wired to a button; nothing schedules it yet.
 * **`tsnet` itself is untested here.** The proxy is tested against a local server; the
-  tailnet path needs a real tailnet.
-* **No notification or foreground service for downloads.** WorkManager will be killed
-  by aggressive OEM battery management on some phones.
+  tailnet path needs a real tailnet, and so does the per-host routing.
 * **The agent does not watch the downloads folder.** `maintain` is triggered, never
-  automatic — deliberately, but it means a forgotten trigger means a messy folder.
+  automatic — deliberately, but it means a forgotten trigger means a messy folder. The
+  daemon re-scans the *library*, not downloads.
+* **The Turso driver is exercised only through its interface.** Every storage test runs
+  against the SQLite driver; the libSQL one is the same SQL over a different transport,
+  but "the same SQL" is an argument, not a test.
+* **Download ordering across shows is alphabetical.** With two shows in flight the
+  second waits for the first to fill. Fine for one show at a time, arbitrary otherwise.
 * **Episode-level artwork in `local` mode is not rendered**, only season poster/thumb.
 * **No multi-user anything**, by design.

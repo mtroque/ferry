@@ -1,68 +1,62 @@
 # deploy
 
+Units and recipes for the machines ferry runs on. The **server** is deployed to Vercel;
+see [docs/deploy-vercel.md](../docs/deploy-vercel.md). Everything here is either the PC
+or the VPS alternative.
+
 | File | Where it goes |
 |---|---|
-| `ferry-server.service` | VPS, `/etc/systemd/system/` |
-| `ferry-agent-serve.service` | PC, `~/.config/systemd/user/` |
+| `ferry-agent-daemon.service` | PC, `~/.config/systemd/user/` — serve + periodic re-scan |
 | `ferry-agent-maintain.service` | PC, optional oneshot |
 | `ferry-agent-cleanup.{service,timer}` | PC, weekly cleanup |
-| `tailscale-serve.md` | the `tailscale serve` recipes |
+| `ferry-server.service` | only for the VPS alternative, `/etc/systemd/system/` |
+| `tailscale-serve.md` | the `tailscale serve` recipe for the PC |
 | `nixos.md` | NixOS specifics, including the Android NDK problem |
-
-## VPS, from scratch
-
-```bash
-# 1. bun
-curl -fsSL https://bun.sh/install | bash
-sudo install -m 755 ~/.bun/bin/bun /usr/local/bin/bun
-
-# 2. the repo and its deps
-sudo git clone https://github.com/mtroque/ferry /opt/ferry
-cd /opt/ferry && sudo bun install
-
-# 3. config — generate real tokens
-sudo install -d -m 700 /etc/ferry
-openssl rand -hex 32   # one per device
-sudo cp server/config.example.json /etc/ferry/server.json
-sudo chmod 600 /etc/ferry/server.json
-sudoedit /etc/ferry/server.json
-
-# 4. service + tailnet
-sudo useradd --system --home /opt/ferry ferry
-sudo install -d -o ferry -g ferry /var/lib/ferry
-sudo cp deploy/ferry-server.service /etc/systemd/system/
-sudo systemctl enable --now ferry-server
-sudo tailscale serve --bg --https 443 http://127.0.0.1:8787
-
-curl -s http://127.0.0.1:8787/health
-```
 
 ## PC
 
 ```bash
 cd ~/src/ferry && bun install
 mkdir -p ~/.config/ferry && cp agent/config.example.json ~/.config/ferry/agent.json
-chmod 600 ~/.config/ferry/agent.json
-$EDITOR ~/.config/ferry/agent.json        # library roots, downloads, server token, TMDB key
+chmod 600 ~/.config/ferry/agent.json        # server token, TMDB key
+$EDITOR ~/.config/ferry/agent.json          # library roots, downloads, server URL + token
 
-bun run agent/src/cli.ts status            # sanity check
-bun run agent/src/cli.ts scan              # register what is already there
+bun run agent/src/cli.ts status             # sanity check: is the server reachable?
+bun run agent/src/cli.ts scan               # push what is already there
 
-cp deploy/ferry-agent-serve.service ~/.config/systemd/user/
-systemctl --user enable --now ferry-agent-serve
+cp deploy/ferry-agent-daemon.service ~/.config/systemd/user/
+systemctl --user enable --now ferry-agent-daemon
 tailscale serve --bg --https 8443 http://127.0.0.1:8788
 ```
 
-## Backups
+`daemon` replaced the old `ferry-agent-serve` unit: it runs the same tailnet-only file
+server plus a re-scan every few hours, because the two were always wanted together and
+the scan was always the one forgotten.
 
-One file matters: the server's SQLite database. It holds every resume position and
-watched flag, and it is the only thing in the system that cannot be rebuilt from the
-media.
+On Windows the equivalent is Task Scheduler, *At log on*:
 
-```bash
-# safe while the server is running
-sudo -u ferry sqlite3 /var/lib/ferry/ferry.sqlite ".backup '/var/lib/ferry/backup.sqlite'"
+```
+bun run C:\src\ferry\agent\src\cli.ts daemon
 ```
 
-The media needs no backup — it is a cache of the catalog, and the rolling window throws
-it away on purpose.
+with "Run whether user is logged on or not" **off** — it needs your session's drive
+mappings. The torrent client's on-completion hook still points at `maintain`.
+
+## Weekly cleanup
+
+```bash
+cp deploy/ferry-agent-cleanup.{service,timer} ~/.config/systemd/user/
+systemctl --user enable --now ferry-agent-cleanup.timer
+```
+
+It deletes only seasons that are fully watched *according to the server*, fetched fresh
+at run time, and deletes nothing at all if the server is unreachable.
+
+## Backups
+
+On Vercel the database is Turso, and the backup story is its point-in-time restore (one
+day on the free tier). On the VPS alternative it is one SQLite file; see
+[docs/alt-deploy-vps.md](../docs/alt-deploy-vps.md#backups).
+
+Either way the media needs no backup — it is a cache of the catalog, and the rolling
+window throws it away on purpose.

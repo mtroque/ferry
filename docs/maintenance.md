@@ -8,8 +8,9 @@ code makes it safe. Claude never touches the filesystem; it returns a JSON plan,
 validator rejects the plan outright if it violates any hard rule.
 
 ```
-inventory  ──►  claude -p  ──►  validate  ──►  execute  ──►  register
-(all I/O)       (judgment)      (hard rules)   (all I/O)     (server)
+inventory  ──►  claude -p  ──►  validate  ──►  execute  ──►  push
+(all I/O)       (judgment)      (hard rules)   (all I/O)     (catalog
+                                                              + artwork)
                                      │
                                      └─ any violation ⇒ abort, change nothing
 ```
@@ -150,7 +151,12 @@ Only after the plan is fully valid:
 2. Write NFOs.
 3. Render artwork from the chosen frames.
 4. Write the run log, `renames.csv`, `undo.json`, `plan.json` and `inventory.json`.
-5. Re-scan and register the new episodes with the server.
+5. Re-scan, push the season's artwork, then register the new episodes with the server.
+
+Artwork goes up **before** the catalog rows that reference it, so a device never sees a
+catalog entry pointing at a blob that does not exist yet. Only the seasons this run
+touched are considered; an untouched season's artwork is already on the server, and the
+content-hash check means an unchanged poster uploads nothing.
 
 Moves are `rename(2)` where possible, falling back to copy+fsync+unlink across devices.
 The undo manifest is written **before** the first move and flushed after each one, so a
@@ -185,6 +191,14 @@ Rendered by one shared layout module ([`agent/src/maintain/artwork.ts`](../agent
 using ffmpeg for extraction and ImageMagick for composition, so poster and thumb can
 never drift apart stylistically. Long titles wrap, then scale down, so
 `Post-Enies Lobby` fits without being clipped.
+
+Those are the **library** copies, full size, for Jellyfin and Kodi. A second, much
+smaller derivative is made for the server by
+[`agent/src/artwork-sync.ts`](../agent/src/artwork-sync.ts) — 600×900 at 120 KB,
+480×270 at 48 KB — and is what the phone and the tablet actually draw. Those derivatives
+are cached in the state directory under their own content hash, never in the media tree,
+and are uploaded only when the server says it does not already have that hash. See
+[sync-protocol.md](./sync-protocol.md#artwork).
 
 ## 5. Logs and undo
 

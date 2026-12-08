@@ -31,13 +31,13 @@ rendering degrades to a logged warning. To pin a specific font instead:
 ## The user service
 
 ```nix
-systemd.user.services.ferry-agent-serve = {
-  description = "ferry agent file server";
+systemd.user.services.ferry-agent-daemon = {
+  description = "ferry agent (file server + periodic re-scan)";
   wantedBy = [ "default.target" ];
   after = [ "network-online.target" "tailscaled.service" ];
   environment.FERRY_AGENT_CONFIG = "%h/.config/ferry/agent.json";
   serviceConfig = {
-    ExecStart = "${pkgs.bun}/bin/bun run %h/src/ferry/agent/src/cli.ts serve";
+    ExecStart = "${pkgs.bun}/bin/bun run %h/src/ferry/agent/src/cli.ts daemon";
     Restart = "always";
     RestartSec = 5;
   };
@@ -103,7 +103,7 @@ The agent needs `bun`, `ffmpeg`/`ffprobe` and ImageMagick on `PATH`, and a confi
 }
 ```
 
-Run `serve` on login with Task Scheduler (*At log on*, `bun run …\agent\src\cli.ts serve`,
+Run `daemon` on login with Task Scheduler (*At log on*, `bun run …\agent\src\cli.ts daemon`,
 "Run whether user is logged on or not" **off** — it needs your session's drive mappings).
 Point the torrent client's on-completion hook at `maintain`:
 

@@ -1,0 +1,29 @@
+# ~/.config/systemd/user/ferry-agent-daemon.service  (the PC, Linux side)
+#
+#   systemctl --user enable --now ferry-agent-daemon
+#
+# This replaced ferry-agent-serve. `daemon` runs the same tailnet-only file server plus
+# a periodic re-scan, so a torrent that was filed while the PC was off still reaches the
+# catalog without me remembering to run `scan`.
+#
+# A *user* unit on purpose: the agent reads and writes my media as me, and it only needs
+# to run while the machine is up — the whole design assumes the PC is often off.
+#
+# It never runs `maintain`: that command moves files and has a model in the loop, so it
+# stays explicitly triggered by the torrent client's on-completion hook.
+
+[Unit]
+Description=ferry agent (file server + periodic re-scan)
+Documentation=https://github.com/mtroque/ferry
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=FERRY_AGENT_CONFIG=%h/.config/ferry/agent.json
+ExecStart=%h/.nix-profile/bin/bun run %h/src/ferry/agent/src/cli.ts daemon
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

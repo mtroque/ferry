@@ -130,7 +130,7 @@ describe("syncArtwork", () => {
     // ...and the server has the exact bytes under that hash.
     const stored = await store.getArtwork(refs!.poster!);
     expect(stored).not.toBeNull();
-    expect(sha256Hex(stored!.bytes)).toBe(refs!.poster);
+    expect(sha256Hex(stored!.bytes)).toBe(refs!.poster!);
     expect(stored!.bytes.byteLength).toBeLessThanOrEqual(ARTWORK_MAX_BYTES);
   }, 60_000);
 

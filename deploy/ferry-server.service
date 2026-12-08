@@ -1,7 +1,11 @@
-# /etc/systemd/system/ferry-server.service  (the always-on VPS)
+# /etc/systemd/system/ferry-server.service
+#
+# The *alternative* deployment. Production is Vercel — see docs/deploy-vercel.md. This
+# unit is kept working because the core app is runtime-agnostic, and every test in the
+# repo runs against the SQLite driver it uses. See docs/alt-deploy-vps.md.
 #
 #   sudo install -d -o ferry -g ferry /var/lib/ferry
-#   sudo install -m 600 -o ferry -g ferry server.json /etc/ferry/server.json
+#   sudo install -m 600 -o ferry -g ferry server.env /etc/ferry/server.env
 #   sudo systemctl enable --now ferry-server
 #
 # It binds 127.0.0.1 only; `tailscale serve` publishes it on the tailnet.
@@ -17,8 +21,10 @@ Type=simple
 User=ferry
 Group=ferry
 WorkingDirectory=/opt/ferry
-Environment=FERRY_SERVER_CONFIG=/etc/ferry/server.json
-ExecStart=/usr/local/bin/bun run /opt/ferry/server/src/index.ts
+# The standalone entry, not src/index.ts: that one is the Vercel function's default
+# export and does not listen on anything.
+EnvironmentFile=/etc/ferry/server.env
+ExecStart=/usr/local/bin/bun run /opt/ferry/server/src/standalone.ts
 Restart=always
 RestartSec=2
 
