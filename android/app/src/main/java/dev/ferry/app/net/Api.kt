@@ -19,6 +19,10 @@ val FerryJson = Json {
 /** Progress at or beyond this fraction of the duration also marks an episode watched. */
 const val WATCHED_THRESHOLD = 0.9
 
+/**
+ * Artwork references are content hashes (`sha256` of the stored JPEG), not paths.
+ * See packages/shared/src/artwork.ts.
+ */
 @Serializable
 data class ArtworkRefsDto(val poster: String? = null, val thumb: String? = null, val still: String? = null)
 
@@ -79,10 +83,43 @@ data class SyncResponseDto(
     val cursor: String,
     val serverTime: Long,
     val changes: List<SyncChangeDto>,
+    /**
+     * More changes are waiting past `cursor`: call again straight away.
+     *
+     * A Vercel function response is capped at 4.5 MB, so a full catch-up arrives in
+     * pages. Defaults to false so an older server still parses.
+     */
+    val hasMore: Boolean = false,
+)
+
+// --- enrollment ---------------------------------------------------------------
+
+@Serializable
+data class EnrollRedeemRequestDto(
+    val code: String,
+    val deviceId: String,
+    val name: String = "",
 )
 
 @Serializable
-data class CatalogResponseDto(val episodes: List<CatalogEpisodeDto>)
+data class DeviceDto(
+    val id: String,
+    val name: String = "",
+    val role: String = "device",
+    val createdAt: Long = 0,
+    val lastSeenAt: Long? = null,
+    val revokedAt: Long? = null,
+)
+
+@Serializable
+data class EnrollRedeemResponseDto(
+    /** Returned exactly once; the server keeps only its hash. */
+    val token: String,
+    val device: DeviceDto,
+)
+
+@Serializable
+data class ApiErrorDto(val error: String = "", val detail: String? = null)
 
 @Serializable
 data class HealthDto(

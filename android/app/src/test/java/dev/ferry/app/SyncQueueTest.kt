@@ -5,7 +5,6 @@ import androidx.test.core.app.ApplicationProvider
 import dev.ferry.app.data.EpisodeEntity
 import dev.ferry.app.data.FerryDatabase
 import dev.ferry.app.net.CatalogEpisodeDto
-import dev.ferry.app.net.CatalogResponseDto
 import dev.ferry.app.net.EpisodeStateDto
 import dev.ferry.app.net.SyncEventDto
 import dev.ferry.app.net.SyncChangeDto
@@ -47,17 +46,32 @@ class SyncQueueTest {
     private class FakeTransport : SyncTransport {
         val pushes = mutableListOf<List<SyncEventDto>>()
         var fail = false
-        var changes: List<SyncChangeDto> = emptyList()
         var cursor = "1"
-        var catalog = CatalogResponseDto(emptyList())
+
+        /** Pages handed back in order; the last one has hasMore = false. */
+        var pages: List<List<SyncChangeDto>> = listOf(emptyList())
+        private var pageIndex = 0
+
+        var changes: List<SyncChangeDto>
+            get() = pages.firstOrNull() ?: emptyList()
+            set(value) {
+                pages = listOf(value)
+                pageIndex = 0
+            }
 
         override suspend fun sync(cursor: String, events: List<SyncEventDto>): SyncResponseDto {
             if (fail) throw IllegalStateException("server unreachable")
             pushes += events
-            return SyncResponseDto(cursor = this.cursor, serverTime = 0, changes = changes)
+            val page = pages.getOrElse(pageIndex) { emptyList() }
+            val hasMore = pageIndex < pages.size - 1
+            if (hasMore) pageIndex += 1
+            return SyncResponseDto(
+                cursor = this.cursor,
+                serverTime = 0,
+                changes = page,
+                hasMore = hasMore,
+            )
         }
-
-        override suspend fun catalog(): CatalogResponseDto = catalog
     }
 
     @Before
@@ -67,7 +81,11 @@ class SyncQueueTest {
         transport = FakeTransport()
 
         val settings = SettingsStore(context)
-        settings.update(serverUrl = "http://ferry.test", serverToken = "token-0123456789abcdef")
+        settings.saveEnrollment(
+            serverUrl = "http://ferry.test",
+            deviceId = "ferry-phone",
+            token = "ferry-phone.${"T".repeat(43)}",
+        )
 
         repo = SyncRepository(db.episodes(), db.events(), transport, settings, db.meta()) { clock }
 
@@ -81,8 +99,8 @@ class SyncQueueTest {
                 sizeBytes = 1_000,
                 durationMs = 100_000,
                 relPath = "One Pace/Season 04/x.mkv",
-                posterPath = null,
-                thumbPath = null,
+                posterId = null,
+                thumbId = null,
                 availableOnPc = true,
                 removedAt = null,
             ),
@@ -254,21 +272,42 @@ class SyncQueueTest {
     }
 
     @Test
-    fun `bootstrap loads the whole catalog in one call`() = runTest {
-        transport.catalog = CatalogResponseDto(
-            listOf(
-                CatalogEpisodeDto(
-                    id = "b".repeat(64),
-                    show = "Other Show",
-                    season = 1,
-                    episode = 1,
-                    title = "Pilot",
-                    sizeBytes = 10,
-                    relPath = "Other Show/Season 01/x.mkv",
-                ),
+    fun `a catch-up spanning several pages applies all of them`() = runTest {
+        // A Vercel function response is capped at 4.5 MB, so a long catch-up arrives in
+        // pages and the client loops on hasMore until it is caught up.
+        fun catalogChange(seq: Long, suffix: String) = SyncChangeDto(
+            seq = seq,
+            kind = "catalog",
+            episodeId = suffix.repeat(64),
+            episode = CatalogEpisodeDto(
+                id = suffix.repeat(64),
+                show = "Other Show",
+                season = 1,
+                episode = seq.toInt(),
+                title = "Episode $seq",
+                sizeBytes = 10,
+                relPath = "Other Show/Season 01/$seq.mkv",
             ),
         )
-        assertEquals(1, repo.bootstrapCatalog())
-        assertEquals("Pilot", db.episodes().byId("b".repeat(64))!!.title)
+
+        transport.pages = listOf(
+            listOf(catalogChange(1, "b")),
+            listOf(catalogChange(2, "c")),
+            listOf(catalogChange(3, "d")),
+        )
+
+        val result = repo.flush()!!
+        assertEquals(3, result.applied)
+        assertEquals("Episode 1", db.episodes().byId("b".repeat(64))!!.title)
+        assertEquals("Episode 3", db.episodes().byId("d".repeat(64))!!.title)
+        // Three pages means three calls, not one.
+        assertEquals(3, transport.pushes.size)
+    }
+
+    @Test
+    fun `a single page does not loop`() = runTest {
+        transport.pages = listOf(emptyList())
+        repo.flush()!!
+        assertEquals(1, transport.pushes.size)
     }
 }

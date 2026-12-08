@@ -20,8 +20,13 @@ data class EpisodeEntity(
     val sizeBytes: Long,
     val durationMs: Long?,
     val relPath: String,
-    val posterPath: String?,
-    val thumbPath: String?,
+    /**
+     * Artwork ids: `sha256` of the JPEG bytes the server holds, not paths on the PC.
+     * That is what lets the library draw itself with the PC switched off, and what
+     * makes the on-disk artwork cache safe to keep for ever.
+     */
+    val posterId: String?,
+    val thumbId: String?,
     /** The bytes exist on the PC. Says nothing about whether the PC is reachable. */
     val availableOnPc: Boolean,
     val removedAt: Long?,

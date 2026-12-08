@@ -2,7 +2,6 @@
     <string name="app_name">ferry</string>
     <string name="library">Library</string>
     <string name="settings">Settings</string>
-    <string name="download">Download</string>
     <string name="downloaded">Downloaded</string>
     <string name="downloading">Downloading</string>
     <string name="pc_offline">PC is off</string>
@@ -11,4 +10,27 @@
     <string name="play">Play</string>
     <string name="resume">Resume</string>
     <string name="sync_now">Sync now</string>
+
+    <!-- Downloads: the foreground service and its notification -->
+    <string name="download_channel_name">Downloads</string>
+    <string name="download_channel_description">
+        Progress while ferry fills its download window from the PC.
+    </string>
+    <string name="download_checking">Checking for episodes to download</string>
+    <string name="download_pc_off">PC is off — nothing to download right now</string>
+    <string name="download_up_to_date">Downloads up to date</string>
+    <string name="download_no_room">Not enough free space for the whole window</string>
+    <string name="download_short_by">About %1$d GB short; downloaded as far as it fits</string>
+    <string name="download_progress_title">Downloading %1$d of %2$d</string>
+    <string name="download_stop">Stop</string>
+
+    <!-- Enrollment -->
+    <string name="enroll_title">Enroll this device</string>
+    <string name="enroll_explain">
+        On the PC, run “ferry-agent enroll” and type the code it prints. This device gets
+        its own credential; the phone and the tablet can be revoked separately.
+    </string>
+    <string name="enroll_code">Enrollment code</string>
+    <string name="enroll_device_id">Device id</string>
+    <string name="enroll_submit">Enroll</string>
 </resources>

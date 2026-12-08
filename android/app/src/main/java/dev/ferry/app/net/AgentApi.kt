@@ -7,17 +7,31 @@ import okhttp3.Request
 import okhttp3.Response
 
 /**
- * The PC's file server. Only reachable while the PC is on, which is exactly what
- * `health()` reports — and what gates the download buttons in the UI.
+ * The PC's file server, on the tailnet.
+ *
+ * Only reachable while the PC is on *and* the embedded tsnet node is up, which is why
+ * every call here goes through [FerryHttp.ensureTailnet] first: the node is started on
+ * demand rather than kept running, so browsing and syncing cost no battery.
+ *
+ * `health()` reporting null is the normal case, not an error - the PC is usually off.
  */
 class AgentApi(
     private val http: FerryHttp,
     private val settings: SettingsStore,
 ) {
+    /**
+     * Is the PC reachable right now?
+     *
+     * Starts the tailnet node if needed. Returns null when the agent URL is unset, the
+     * node could not start, or the PC simply is not there - the caller treats all three
+     * the same way.
+     */
     suspend fun health(): HealthDto? = withContext(Dispatchers.IO) {
+        val url = settings.current().agentUrl
+        if (url.isBlank()) return@withContext null
+        if (!http.ensureTailnet()) return@withContext null
+
         runCatching {
-            val url = settings.current().agentUrl
-            if (url.isBlank()) return@runCatching null
             val request = Request.Builder().url("$url/health").build()
             http.client().newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use null
@@ -37,6 +51,8 @@ class AgentApi(
     suspend fun openEpisode(episodeId: String, from: Long): Response = withContext(Dispatchers.IO) {
         val url = settings.current().agentUrl
         require(url.isNotBlank()) { "no agent URL configured" }
+        if (!http.ensureTailnet()) throw ApiException(0, "the tailnet node is not available")
+
         val builder = Request.Builder().url("$url/files/$episodeId")
         if (from > 0) builder.header("Range", "bytes=$from-")
         val response = http.client().newCall(builder.build()).execute()
@@ -46,10 +62,5 @@ class AgentApi(
             throw ApiException(code, "GET /files/$episodeId from $from")
         }
         response
-    }
-
-    suspend fun artworkUrl(episodeId: String, kind: String): String? {
-        val url = settings.current().agentUrl
-        return if (url.isBlank()) null else "$url/artwork/$episodeId/$kind"
     }
 }

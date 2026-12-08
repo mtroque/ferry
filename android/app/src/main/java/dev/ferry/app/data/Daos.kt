@@ -35,7 +35,7 @@ interface EpisodeDao {
         UPDATE episodes SET
           show = :show, season = :season, episode = :episode, title = :title,
           sizeBytes = :sizeBytes, durationMs = :durationMs, relPath = :relPath,
-          posterPath = :posterPath, thumbPath = :thumbPath,
+          posterId = :posterId, thumbId = :thumbId,
           availableOnPc = :availableOnPc, removedAt = :removedAt
         WHERE episodeId = :episodeId
         """,
@@ -49,8 +49,8 @@ interface EpisodeDao {
         sizeBytes: Long,
         durationMs: Long?,
         relPath: String,
-        posterPath: String?,
-        thumbPath: String?,
+        posterId: String?,
+        thumbId: String?,
         availableOnPc: Boolean,
         removedAt: Long?,
     ): Int
@@ -95,15 +95,48 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE episodeId = :episodeId")
     suspend fun byId(episodeId: String): DownloadEntity?
 
+    @Query("SELECT * FROM downloads")
+    suspend fun observeAllOnce(): List<DownloadEntity>
+
     @Query("SELECT * FROM downloads WHERE state = :state")
     suspend fun byState(state: DownloadState): List<DownloadEntity>
+
+    /**
+     * Bytes already on disk for each incomplete download.
+     *
+     * The window planner needs these so a download resumed at 80% is costed at its
+     * remaining fifth rather than its full size.
+     */
+    @Query("SELECT episodeId, bytesDownloaded FROM downloads WHERE state != 'COMPLETE'")
+    suspend fun partialBytesRows(): List<PartialBytes>
 
     @Upsert
     suspend fun upsert(download: DownloadEntity)
 
+    /** Progress only, so a running transfer does not rewrite the whole row. */
+    @Query(
+        """
+        UPDATE downloads
+           SET bytesDownloaded = :bytesDownloaded,
+               totalBytes = :totalBytes,
+               state = 'RUNNING',
+               updatedAt = :updatedAt
+         WHERE episodeId = :episodeId
+        """,
+    )
+    suspend fun updateProgress(
+        episodeId: String,
+        bytesDownloaded: Long,
+        totalBytes: Long,
+        updatedAt: Long,
+    )
+
     @Query("DELETE FROM downloads WHERE episodeId = :episodeId")
     suspend fun delete(episodeId: String)
 }
+
+/** Projection for [DownloadDao.partialBytesRows]. */
+data class PartialBytes(val episodeId: String, val bytesDownloaded: Long)
 
 @Dao
 interface MetaDao {

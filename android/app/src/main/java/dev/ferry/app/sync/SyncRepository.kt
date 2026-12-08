@@ -91,12 +91,19 @@ class SyncRepository(
     /**
      * Push queued events and apply whatever came back. Returns null when the server was
      * unreachable or refused the batch, leaving the queue untouched for next time.
+     *
+     * The loop runs until the queue is drained *and* the feed says there is nothing
+     * left: a Vercel function response is capped at 4.5 MB, so a device that has been
+     * offline for a week catches up over several pages rather than one giant reply.
+     * `hasMore` is the only thing that changed about the protocol - the cursor was
+     * already "the last seq you saw", so paging needed no new concept.
      */
     suspend fun flush(): FlushResult? {
         if (!settings.current().configured) return null
 
         var pushed = 0
         var applied = 0
+        var pages = 0
         while (true) {
             val batch = events.peek(batchSize)
             val cursor = readCursor()
@@ -120,16 +127,15 @@ class SyncRepository(
                 applied += 1
             }
             writeCursor(response.cursor)
+            pages += 1
 
-            if (batch.size < batchSize) return FlushResult(pushed, applied, events.depth())
+            val queueDrained = batch.size < batchSize
+            if (queueDrained && !response.hasMore) {
+                return FlushResult(pushed, applied, events.depth())
+            }
+            // A server that always claims hasMore would otherwise spin for ever.
+            if (pages > MAX_PAGES) return FlushResult(pushed, applied, events.depth())
         }
-    }
-
-    /** First-run bootstrap: pull the whole catalog in one call. */
-    suspend fun bootstrapCatalog(): Int {
-        val catalog = api.catalog()
-        for (episode in catalog.episodes) applyCatalog(episode)
-        return catalog.episodes.size
     }
 
     private suspend fun applyCatalog(dto: CatalogEpisodeDto) {
@@ -144,8 +150,8 @@ class SyncRepository(
             sizeBytes = dto.sizeBytes,
             durationMs = dto.durationMs,
             relPath = dto.relPath,
-            posterPath = dto.artwork.poster,
-            thumbPath = dto.artwork.thumb,
+            posterId = dto.artwork.poster,
+            thumbId = dto.artwork.thumb,
             availableOnPc = dto.availableOnPc,
             removedAt = dto.removedAt,
         )
@@ -160,8 +166,8 @@ class SyncRepository(
                     sizeBytes = dto.sizeBytes,
                     durationMs = dto.durationMs,
                     relPath = dto.relPath,
-                    posterPath = dto.artwork.poster,
-                    thumbPath = dto.artwork.thumb,
+                    posterId = dto.artwork.poster,
+                    thumbId = dto.artwork.thumb,
                     availableOnPc = dto.availableOnPc,
                     removedAt = dto.removedAt,
                 ),
@@ -188,6 +194,14 @@ class SyncRepository(
 
     /** Used when no MetaDao was injected (tests). */
     private var cursorFallback: String = "0"
+
+    private companion object {
+        /**
+         * A full catch-up is a few hundred pages at most; past that the server is
+         * misbehaving and spinning is worse than stopping.
+         */
+        const val MAX_PAGES = 1000
+    }
 }
 
 fun crossesWatchedThreshold(positionMs: Long, durationMs: Long): Boolean =

@@ -25,6 +25,21 @@ import java.io.File
  * Position is saved every ~10 s while playing, and on pause, background and exit. It
  * resumes 3 s before the saved position, and marks the episode watched at 90%. Each of
  * those lands in the Room queue first, so none of it depends on the network.
+ *
+ * Two things the second device made necessary:
+ *
+ *   * **Sync immediately before playback starts, when online.** Opening an episode has
+ *     to resume from the newest position either device recorded. Without this, picking
+ *     up the tablet after watching on the phone would resume from wherever the tablet
+ *     last left off, which is worse than useless - it would then overwrite the good
+ *     position with an older one.
+ *   * **It is not fatal if that sync fails.** The local position is still the best
+ *     known answer, and the merge rules on the server mean a later flush cannot rewind
+ *     anything.
+ *
+ * The activity does not pin an orientation. The surface letterboxes the video to its
+ * own aspect ratio, so portrait, landscape and a tablet's larger window are all simply
+ * different surface sizes.
  */
 class PlayerActivity : ComponentActivity(), MpvPlayer.Listener {
 
@@ -74,6 +89,13 @@ class PlayerActivity : ComponentActivity(), MpvPlayer.Listener {
     private fun startPlayback(surface: Surface) {
         lifecycleScope.launch {
             val container = ferry
+
+            // Sync first, so the resume position is the newest one either device has
+            // recorded. A failure here is not fatal - the local row is still the best
+            // answer available, and the server's merge rules mean a later flush cannot
+            // rewind a newer position with an older one.
+            withContext(Dispatchers.IO) { runCatching { container.sync.flush() } }
+
             val row = withContext(Dispatchers.IO) { container.database.episodes().byId(episodeId) }
             if (row == null) {
                 finish()
@@ -157,7 +179,8 @@ class PlayerActivity : ComponentActivity(), MpvPlayer.Listener {
     override fun onDestroy() {
         savePosition()
         player.destroy()
-        // Playback just ended: push whatever the queue is holding.
+        // Playback just ended: push whatever the queue is holding, so the other device
+        // sees this position - and recomputes its own download window from it.
         SyncScheduler.enqueueNow(applicationContext)
         super.onDestroy()
     }

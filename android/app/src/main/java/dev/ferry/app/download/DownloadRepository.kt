@@ -1,10 +1,12 @@
 package dev.ferry.app.download
 
 import android.content.Context
+import android.os.StatFs
 import dev.ferry.app.data.DownloadDao
 import dev.ferry.app.data.DownloadEntity
 import dev.ferry.app.data.DownloadState
 import dev.ferry.app.data.EpisodeDao
+import dev.ferry.app.data.EpisodeEntity
 import dev.ferry.app.media.EpisodeId
 import dev.ferry.app.net.AgentApi
 import kotlinx.coroutines.Dispatchers
@@ -13,12 +15,19 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Downloads live in app-private storage: no storage permission, no scoped-storage
- * dance, and uninstalling the app reclaims the space.
+ * Keeping the download window filled.
  *
- * Every completed download is verified by re-deriving its episode ID, because a
- * truncated or mis-resumed Range transfer is otherwise indistinguishable from a good
- * file until playback fails.
+ * There is no "download this episode" flow any more, and no decision for me to make
+ * per episode. After every sync the device recomputes the target set - the next 20
+ * unwatched episodes of each show, in show order - fetches whatever is missing while
+ * the PC is reachable, and deletes whatever has fallen outside it. Progress from the
+ * other device moves the window without this device playing anything, which is exactly
+ * why the recompute has to happen on every sync rather than on playback.
+ *
+ * Downloads live in app-private storage: no storage permission, no scoped-storage
+ * dance, and uninstalling the app reclaims the space. Every completed download is
+ * verified by re-deriving its episode ID, because a truncated or mis-resumed Range
+ * transfer is otherwise indistinguishable from a good file until playback fails.
  */
 class DownloadRepository(
     private val context: Context,
@@ -30,7 +39,7 @@ class DownloadRepository(
 
     fun mediaDir(): File = File(context.filesDir, "media").apply { mkdirs() }
 
-    /** `<filesDir>/media/<episodeId>.<ext>` — path carries no meaning, the ID does. */
+    /** `<filesDir>/media/<episodeId>.<ext>` - the path carries no meaning, the ID does. */
     fun fileFor(episodeId: String, relPath: String): File {
         val ext = relPath.substringAfterLast('.', "mkv")
         return File(mediaDir(), "$episodeId.$ext")
@@ -39,27 +48,137 @@ class DownloadRepository(
     suspend fun localFile(episodeId: String): File? {
         val row = downloads.byId(episodeId) ?: return null
         if (row.state != DownloadState.COMPLETE) return null
-        val file = File(row.localPath)
-        return file.takeIf { it.isFile }
+        return File(row.localPath).takeIf { it.isFile }
     }
 
-    suspend fun enqueue(episodeId: String) {
-        val episode = episodes.byId(episodeId) ?: return
-        val target = fileFor(episodeId, episode.relPath)
+    /** Bytes free on the volume the downloads live on. */
+    fun freeBytes(): Long = runCatching {
+        val stat = StatFs(mediaDir().absolutePath)
+        stat.availableBlocksLong * stat.blockSizeLong
+    }.getOrDefault(0)
+
+    // -----------------------------------------------------------------------
+    // The window
+    // -----------------------------------------------------------------------
+
+    data class WindowStatus(
+        val target: List<EpisodeEntity>,
+        val plan: DownloadWindow.Plan,
+        val pruned: Int,
+    ) {
+        val missing: Int get() = plan.fetch.size
+        val shortfallBytes: Long get() = plan.shortfallBytes
+        val fitsEverything: Boolean get() = plan.fitsEverything
+    }
+
+    /**
+     * Recompute the target set, delete what has fallen out of it, and plan what to get.
+     *
+     * Pruning happens *before* planning so the space a watched episode was using is
+     * available to the episode that replaced it in the window - otherwise a full device
+     * would report a shortfall it does not actually have.
+     */
+    suspend fun refreshWindow(): WindowStatus {
+        val all = episodes.all()
+        val target = DownloadWindow.targetSet(all)
+
+        val pruned = pruneOutsideWindow(target)
+
+        val complete = downloads.byState(DownloadState.COMPLETE).map { it.episodeId }.toSet()
+        val partial = downloads.partialBytesRows().associate { it.episodeId to it.bytesDownloaded }
+        val plan = DownloadWindow.plan(
+            target = target,
+            have = complete,
+            freeBytes = freeBytes(),
+            partialBytes = { id -> partial[id] ?: 0 },
+        )
+        return WindowStatus(target = target, plan = plan, pruned = pruned)
+    }
+
+    /**
+     * Delete local copies that are no longer in the target set.
+     *
+     * This is `pruneWatched` generalised: one rule covers both an episode that has been
+     * watched and an episode in an earlier season the window has moved past. It never
+     * touches an episode that is still wanted, so running it often is free.
+     */
+    suspend fun pruneOutsideWindow(target: List<EpisodeEntity>): Int {
+        val held = downloads.observeAllOnce().map { it.episodeId }
+        var removed = 0
+        for (episodeId in DownloadWindow.prunable(held, target)) {
+            deleteLocal(episodeId)
+            removed += 1
+        }
+        return removed
+    }
+
+    /**
+     * Fetch everything the window is missing, in show order, stopping at `shouldStop`.
+     *
+     * Returns the number of episodes completed. A failure on one episode does not
+     * abandon the rest: the PC going off mid-season is the normal case, and the next
+     * check resumes from the bytes already on disk.
+     */
+    suspend fun fillWindow(
+        onProgress: (DownloadProgress) -> Unit = {},
+        shouldStop: () -> Boolean = { false },
+    ): Int {
+        val status = refreshWindow()
+        var completed = 0
+
+        for ((index, episode) in status.plan.fetch.withIndex()) {
+            if (shouldStop()) break
+            onProgress(
+                DownloadProgress(
+                    episode = episode,
+                    indexInRun = index,
+                    totalInRun = status.plan.fetch.size,
+                    bytesDownloaded = 0,
+                    totalBytes = episode.sizeBytes,
+                ),
+            )
+            enqueueRow(episode)
+            val ok = run(episode.episodeId) { done, total ->
+                onProgress(
+                    DownloadProgress(
+                        episode = episode,
+                        indexInRun = index,
+                        totalInRun = status.plan.fetch.size,
+                        bytesDownloaded = done,
+                        totalBytes = total,
+                    ),
+                )
+            }
+            if (ok) completed += 1
+        }
+        return completed
+    }
+
+    data class DownloadProgress(
+        val episode: EpisodeEntity,
+        val indexInRun: Int,
+        val totalInRun: Int,
+        val bytesDownloaded: Long,
+        val totalBytes: Long,
+    )
+
+    private suspend fun enqueueRow(episode: EpisodeEntity) {
+        val target = fileFor(episode.episodeId, episode.relPath)
+        val existing = downloads.byId(episode.episodeId)
         downloads.upsert(
             DownloadEntity(
-                episodeId = episodeId,
+                episodeId = episode.episodeId,
                 localPath = target.absolutePath,
                 bytesDownloaded = if (target.isFile) target.length() else 0,
-                totalBytes = episode.sizeBytes,
+                totalBytes = if (episode.sizeBytes > 0) episode.sizeBytes else existing?.totalBytes ?: 0,
                 state = DownloadState.QUEUED,
                 error = null,
                 updatedAt = System.currentTimeMillis(),
             ),
         )
-        DownloadScheduler.enqueue(context, episodeId)
     }
 
+    /** Remove a local copy and forget it. */
     suspend fun deleteLocal(episodeId: String) = withContext(Dispatchers.IO) {
         downloads.byId(episodeId)?.let { File(it.localPath).delete() }
         downloads.delete(episodeId)
@@ -69,15 +188,25 @@ class DownloadRepository(
      * Download or resume one episode. Returns true on success.
      *
      * Resuming asks for `bytes=<have>-`; the agent answers 206 and the bytes are
-     * appended. A 416 means the local file is at or past the end, which is handled by
-     * verifying the ID rather than trusting the length.
+     * appended. Anything else means the server ignored the Range, and the local file is
+     * restarted rather than spliced.
      */
-    suspend fun run(episodeId: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun run(
+        episodeId: String,
+        onBytes: (done: Long, total: Long) -> Unit = { _, _ -> },
+    ): Boolean = withContext(Dispatchers.IO) {
         val row = downloads.byId(episodeId) ?: return@withContext false
         val file = File(row.localPath)
         val have = if (file.isFile) file.length() else 0
 
-        downloads.upsert(row.copy(state = DownloadState.RUNNING, bytesDownloaded = have, error = null, updatedAt = System.currentTimeMillis()))
+        downloads.upsert(
+            row.copy(
+                state = DownloadState.RUNNING,
+                bytesDownloaded = have,
+                error = null,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
 
         try {
             agent.openEpisode(episodeId, have).use { response ->
@@ -98,19 +227,25 @@ class DownloadRepository(
                     body.byteStream().use { input ->
                         val buffer = ByteArray(256 * 1024)
                         var written = if (appending) have else 0
+                        var lastReport = 0L
                         while (true) {
                             val read = input.read(buffer)
                             if (read <= 0) break
                             out.write(buffer, 0, read)
                             written += read
-                            downloads.upsert(
-                                downloads.byId(episodeId)!!.copy(
+                            // A database write per 256 KiB chunk would be thousands of
+                            // writes per episode; once a second is plenty for a bar.
+                            val now = System.currentTimeMillis()
+                            if (now - lastReport >= 1000) {
+                                lastReport = now
+                                downloads.updateProgress(
+                                    episodeId = episodeId,
                                     bytesDownloaded = written,
                                     totalBytes = if (total > 0) total else row.totalBytes,
-                                    state = DownloadState.RUNNING,
-                                    updatedAt = System.currentTimeMillis(),
-                                ),
-                            )
+                                    updatedAt = now,
+                                )
+                                onBytes(written, if (total > 0) total else row.totalBytes)
+                            }
                         }
                         out.fd.sync()
                     }
@@ -121,49 +256,52 @@ class DownloadRepository(
             val actual = EpisodeId.ofFile(file)
             if (actual != episodeId) {
                 file.delete()
-                downloads.upsert(
-                    downloads.byId(episodeId)!!.copy(
-                        state = DownloadState.FAILED,
-                        bytesDownloaded = 0,
-                        error = "content mismatch: got $actual",
-                        updatedAt = System.currentTimeMillis(),
-                    ),
-                )
+                downloads.byId(episodeId)?.let {
+                    downloads.upsert(
+                        it.copy(
+                            state = DownloadState.FAILED,
+                            bytesDownloaded = 0,
+                            error = "content mismatch: got ${actual.take(12)}",
+                            updatedAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
                 return@withContext false
             }
 
-            downloads.upsert(
-                downloads.byId(episodeId)!!.copy(
-                    state = DownloadState.COMPLETE,
-                    bytesDownloaded = file.length(),
-                    totalBytes = file.length(),
-                    error = null,
-                    updatedAt = System.currentTimeMillis(),
-                ),
-            )
+            downloads.byId(episodeId)?.let {
+                downloads.upsert(
+                    it.copy(
+                        state = DownloadState.COMPLETE,
+                        bytesDownloaded = file.length(),
+                        totalBytes = file.length(),
+                        error = null,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
             true
         } catch (e: Exception) {
-            downloads.upsert(
-                downloads.byId(episodeId)?.copy(
-                    state = DownloadState.FAILED,
-                    bytesDownloaded = if (file.isFile) file.length() else 0,
-                    error = e.message ?: e::class.simpleName,
-                    updatedAt = System.currentTimeMillis(),
-                ) ?: return@withContext false,
-            )
+            downloads.byId(episodeId)?.let {
+                downloads.upsert(
+                    it.copy(
+                        state = DownloadState.FAILED,
+                        bytesDownloaded = if (file.isFile) file.length() else 0,
+                        error = e.message ?: e::class.simpleName,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
             false
         }
     }
 
-    /** Optional setting: reclaim space once an episode has been watched. */
-    suspend fun pruneWatched(): Int {
-        var removed = 0
-        for (episode in episodes.all()) {
-            if (!episode.watched) continue
-            if (localFile(episode.episodeId) == null) continue
-            deleteLocal(episode.episodeId)
-            removed += 1
-        }
-        return removed
-    }
+    /**
+     * Delete local copies of watched episodes.
+     *
+     * Kept as a named operation because it is what the Settings button does, but it is
+     * now the window rule applied rather than its own policy: a watched episode is
+     * outside the target set by definition.
+     */
+    suspend fun pruneWatched(): Int = pruneOutsideWindow(DownloadWindow.targetSet(episodes.all()))
 }
