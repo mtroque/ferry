@@ -1,13 +1,14 @@
 import { describe, expect, test, afterEach, beforeEach } from "bun:test";
 import { join } from "node:path";
-import { writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { crc32Hex, crc32OfBytes, crc32OfFile, crcFromFilename } from "../src/crc32.js";
 import { parseAgentConfig } from "../src/config.js";
 import { buildPrompt, extractFencedJson, extractPlan, loadPromptTemplates } from "../src/maintain/claude.js";
 import { deriveNameFromFilename } from "../src/maintain/inventory.js";
 import { POSTER_LAYOUT, THUMB_LAYOUT, renderArgs } from "../src/maintain/artwork.js";
 import { episodeNfo, seasonNfo } from "../src/maintain/nfo.js";
-import { parseLibraryPath, titleFromFilename } from "../src/library.js";
+import { listSeasons, parseLibraryPath, titleFromFilename } from "../src/library.js";
 import { parseRange } from "../src/serve.js";
 import { formatRunId, runPaths, RUN_ID_PATTERN } from "../src/paths.js";
 import { parseArgs } from "../src/cli.js";
@@ -61,13 +62,96 @@ describe("arc names derived from filenames", () => {
   });
 });
 
+describe("listSeasons", () => {
+  let root: string;
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "ferry-seasons-"));
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("sees both naming forms, so an existing season can never be refiled into", async () => {
+    for (const dir of [
+      "Season 01",
+      "Season 02 - Orange Town",
+      "Season 19 - Enies Lobby",
+      "Season 7 - Arlong Park - Part 2",
+      // Not seasons.
+      "Specials",
+      "Season 01 Extras",
+      "extras",
+    ]) {
+      await mkdir(join(root, dir), { recursive: true });
+    }
+    // A file, not a directory, must not count.
+    await writeFile(join(root, "Season 99"), "not a directory");
+
+    // Before the grammar was relaxed this returned only [1], which made every
+    // arc-named season look free to file into.
+    expect(await listSeasons(root)).toEqual([1, 2, 7, 19]);
+  });
+
+  test("the same season under both forms is reported once", async () => {
+    await mkdir(join(root, "Season 04"), { recursive: true });
+    await mkdir(join(root, "Season 04 - Arabasta"), { recursive: true });
+    expect(await listSeasons(root)).toEqual([4]);
+  });
+
+  test("a missing show folder is empty, not an error", async () => {
+    expect(await listSeasons(join(root, "nope"))).toEqual([]);
+  });
+});
+
 describe("library path parsing", () => {
   test.each([
-    ["/lib", "/lib/One Pace/Season 04/One Pace - S04E01 - Post-Enies Lobby 01.mkv", { show: "One Pace", season: 4, episode: 1 }],
-    ["/lib", "/lib/Show/Season 12/Show - s12e03 - x.mkv", { show: "Show", season: 12, episode: 3 }],
-    ["/lib", "/lib/Show/Season 01/no tag here.mkv", { show: "Show", season: 1, episode: null }],
-  ])("parses a path under %s", (root, path, expected) => {
-    expect(parseLibraryPath(root, path)).toEqual(expected);
+    [
+      "/lib/One Pace/Season 04/One Pace - S04E01 - Post-Enies Lobby 01.mkv",
+      { show: "One Pace", season: 4, seasonTitle: null, seasonDir: "Season 04", episode: 1 },
+    ],
+    [
+      "/lib/Show/Season 12/Show - s12e03 - x.mkv",
+      { show: "Show", season: 12, seasonTitle: null, seasonDir: "Season 12", episode: 3 },
+    ],
+    [
+      "/lib/Show/Season 01/no tag here.mkv",
+      { show: "Show", season: 1, seasonTitle: null, seasonDir: "Season 01", episode: null },
+    ],
+    // The arc-split form my One Pace library actually uses. The old strict pattern
+    // made every one of these invisible.
+    [
+      "/lib/One Pace/Season 19 - Enies Lobby/One Pace - S19E12 - Pirates vs. CP9.mkv",
+      {
+        show: "One Pace",
+        season: 19,
+        seasonTitle: "Enies Lobby",
+        seasonDir: "Season 19 - Enies Lobby",
+        episode: 12,
+      },
+    ],
+    // Unpadded, and an arc title that itself contains a dash.
+    [
+      "/lib/One Pace/Season 7 - Arlong Park - Part 2/One Pace - S07E03 - x.mkv",
+      {
+        show: "One Pace",
+        season: 7,
+        seasonTitle: "Arlong Park - Part 2",
+        seasonDir: "Season 7 - Arlong Park - Part 2",
+        episode: 3,
+      },
+    ],
+  ])("parses %s", (path, expected) => {
+    expect(parseLibraryPath("/lib", path)).toEqual(expected);
+  });
+
+  test.each([
+    // No separator, so this is one odd season name rather than a titled season.
+    ["/lib", "/lib/Show/Season 01 Extras/x.mkv"],
+    // A dash with no title after it.
+    ["/lib", "/lib/Show/Season 01 - /x.mkv"],
+  ])("refuses a malformed season folder %s", (root, path) => {
+    expect(parseLibraryPath(root, path)).toBeNull();
   });
 
   test.each([

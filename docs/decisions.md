@@ -362,8 +362,44 @@ normalises case and separators, so `post.enies.lobby` cannot sneak past.
 **`knownNames` comes from existing library folders and season NFOs.** The rule needs to
 know that `Post-Enies Lobby` exists as a distinct arc; the library already knows.
 
-**Seasons are `Season 04`, zero-padded.** Jellyfin and Kodi both accept it, and it sorts
-correctly in every file manager.
+**Season folders are `Season NN - <Arc>` in local mode and `Season NN` in tmdb mode.**
+Both forms are *read*; the mode decides which is *written*.
+
+The library this runs against already used the arc form — `Season 19 - Enies Lobby` —
+and the reader only accepted the bare form, so an entire arc-split show scanned as zero
+episodes. The two ways out were to rename a working library or to read what is actually
+there; renaming someone's library to suit a regex is the wrong direction, and Jellyfin
+and Kodi accept both anyway.
+
+Having read both, writing both follows: `Season 19` through `Season 23` of One Pace
+tells you nothing, while the arc name is the only label that matches how the show is
+discussed. A TMDB show's season title is usually the literal string "Season 4", so there
+the suffix would be noise — hence the split by mode rather than one global choice.
+
+Zero-padded still, because it sorts correctly in every file manager; the reader also
+accepts unpadded, since a hand-made library is not always tidy.
+
+**One grammar, in `naming.ts`.** `SEASON_DIR_PATTERN` used to be redefined, more
+strictly, in `agent/src/library.ts`. That duplicate was the bug. `scan`, `cleanup`, the
+plan validator and the executor now all parse and build season paths through the same
+module.
+
+**The mode rule is one function, `seasonDirTitleForMode`.** The validator's collision
+check and the executor both call it before building any season path. If they computed
+the folder name differently the collision check would be guarding paths the executor
+never writes — which is the invariant `naming.ts` exists for, and it now has two forms
+to get wrong instead of one.
+
+**The executor uses the plan's `seasonTitle`, never the per-season override.** The
+override exists to change NFO *contents*; letting it reach the folder name would let the
+executor write a path the validator never checked.
+
+**"Never touch an existing season" is enforced on season *numbers*, not folder names.**
+`listSeasons` parses both forms into a set of integers, so an arc-named season is
+protected exactly as a bare one is. That is the real guard, and it matters more now:
+with two forms coexisting, a stale bare-form file is *not* a path collision for a local
+run, so the number check is what stops a refile. There is a test asserting exactly that,
+rather than leaving it as a surprise.
 
 **Local-mode seasons must continue from the highest existing season, contiguously.** As
 specified. The validator enforces the numbering rather than trusting the plan.
@@ -552,4 +588,8 @@ Named here rather than left as a surprise:
 * **Download ordering across shows is alphabetical.** With two shows in flight the
   second waits for the first to fill. Fine for one show at a time, arbitrary otherwise.
 * **Episode-level artwork in `local` mode is not rendered**, only season poster/thumb.
+* **A season renamed between the two forms orphans its sidecars.** Nothing migrates
+  `Season 04/poster.jpg` to `Season 04 - Arc/poster.jpg`; `scan` simply reports no
+  artwork for the season until it is re-rendered. Renaming by hand is fine - identity is
+  content-derived, so progress and watched state survive it.
 * **No multi-user anything**, by design.

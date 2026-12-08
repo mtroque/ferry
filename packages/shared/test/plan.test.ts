@@ -94,15 +94,17 @@ describe("the happy path", () => {
   test("a correct plan validates and produces the expected targets", () => {
     const result = validatePlan(plan(), inventory());
     if (!result.ok) throw new Error(JSON.stringify(result.violations, null, 2));
+    // Local mode: the season folder carries the arc name, matching the convention the
+    // existing One Pace library already uses.
     expect(result.targets.map((t) => t.relPath)).toEqual([
-      "One Pace/Season 04/One Pace - S04E01 - Post-Enies Lobby 01.mkv",
-      "One Pace/Season 04/One Pace - S04E02 - Post-Enies Lobby 02.mkv",
-      "One Pace/Season 04/One Pace - S04E03 - Post-Enies Lobby 03.mkv",
+      "One Pace/Season 04 - Post-Enies Lobby/One Pace - S04E01 - Post-Enies Lobby 01.mkv",
+      "One Pace/Season 04 - Post-Enies Lobby/One Pace - S04E02 - Post-Enies Lobby 02.mkv",
+      "One Pace/Season 04 - Post-Enies Lobby/One Pace - S04E03 - Post-Enies Lobby 03.mkv",
     ]);
     expect(result.targets[0]!.nfoRelPath).toBe(
-      "One Pace/Season 04/One Pace - S04E01 - Post-Enies Lobby 01.nfo",
+      "One Pace/Season 04 - Post-Enies Lobby/One Pace - S04E01 - Post-Enies Lobby 01.nfo",
     );
-    expect(result.seasonDirs).toEqual(["One Pace/Season 04"]);
+    expect(result.seasonDirs).toEqual(["One Pace/Season 04 - Post-Enies Lobby"]);
   });
 
   test("relative inventory paths are accepted as source paths", () => {
@@ -192,7 +194,9 @@ describe('substring classification: "Post-Enies Lobby" is not "Enies Lobby"', ()
 describe("collisions never overwrite", () => {
   test("a target that already exists in the library aborts", () => {
     const inv = inventory({
-      existingRelPaths: ["One Pace/Season 04/One Pace - S04E02 - Post-Enies Lobby 02.mkv"],
+      existingRelPaths: [
+        "One Pace/Season 04 - Post-Enies Lobby/One Pace - S04E02 - Post-Enies Lobby 02.mkv",
+      ],
       show: { name: "One Pace", source: "local", existingSeasons: [1, 2, 3] },
     });
     expect(rulesOf(validatePlan(plan({}, inv), inv))).toContain("collision");
@@ -200,11 +204,11 @@ describe("collisions never overwrite", () => {
 
   test("an existing season.nfo or artwork file aborts just as hard as a video", () => {
     for (const rel of [
-      "One Pace/Season 04/season.nfo",
-      "One Pace/Season 04/poster.jpg",
-      "One Pace/Season 04/thumb.jpg",
-      "One Pace/Season 04/folder.jpg",
-      "One Pace/Season 04/One Pace - S04E01 - Post-Enies Lobby 01.nfo",
+      "One Pace/Season 04 - Post-Enies Lobby/season.nfo",
+      "One Pace/Season 04 - Post-Enies Lobby/poster.jpg",
+      "One Pace/Season 04 - Post-Enies Lobby/thumb.jpg",
+      "One Pace/Season 04 - Post-Enies Lobby/folder.jpg",
+      "One Pace/Season 04 - Post-Enies Lobby/One Pace - S04E01 - Post-Enies Lobby 01.nfo",
     ]) {
       const inv = inventory({ existingRelPaths: [rel] });
       expect(rulesOf(validatePlan(plan({}, inv), inv))).toContain("collision");
@@ -253,6 +257,112 @@ describe("season boundaries", () => {
     expect(isInsideRoot("/srv/media-other/x.mkv", "/srv/media")).toBe(false);
     expect(isInsideRoot("/srv/mediax", "/srv/media")).toBe(false);
     expect(isInsideRoot("C:/media/x.mkv".replace(/\//g, "\\"), "C:/media")).toBe(true);
+  });
+});
+
+describe("season folder naming", () => {
+  test("tmdb mode files into bare numbered folders", () => {
+    const inv = inventory({
+      mode: "tmdb",
+      show: { name: "One Pace", source: "tmdb", existingSeasons: [1, 2, 3] },
+    });
+    const p = plan({ mode: "tmdb" }, inv);
+    const result = validatePlan(p, inv);
+    if (!result.ok) throw new Error(JSON.stringify(result.violations, null, 2));
+
+    // The plan still names the season; tmdb mode simply does not put it in the path.
+    expect(p.seasons[0]!.seasonTitle).toBe("Post-Enies Lobby");
+    expect(result.seasonDirs).toEqual(["One Pace/Season 04"]);
+    expect(result.targets[0]!.relPath).toBe(
+      "One Pace/Season 04/One Pace - S04E01 - Post-Enies Lobby 01.mkv",
+    );
+  });
+
+  test("episodes, NFOs and season sidecars all land in the same folder", () => {
+    for (const mode of ["local", "tmdb"] as const) {
+      const inv = inventory({
+        mode,
+        show: { name: "One Pace", source: mode, existingSeasons: [1, 2, 3] },
+      });
+      const result = validatePlan(plan({ mode }, inv), inv);
+      if (!result.ok) throw new Error(JSON.stringify(result.violations, null, 2));
+
+      const dir = result.seasonDirs[0]!;
+      // If these diverged, the collision check would be guarding paths the executor
+      // never writes - which is the entire reason the path builders are shared.
+      for (const t of result.targets) {
+        expect(t.relPath.startsWith(`${dir}/`)).toBe(true);
+        expect(t.nfoRelPath.startsWith(`${dir}/`)).toBe(true);
+      }
+    }
+  });
+
+  test("a sanitised arc name is used consistently in every path", () => {
+    const inv = inventory();
+    const p = plan({}, inv);
+    p.seasons = [{ ...p.seasons[0]!, seasonTitle: "Alabasta: Part 2", seasonDescription: "One Pace edit of the Alabasta: Part 2 arc." }];
+    const result = validatePlan(p, inv);
+    if (!result.ok) throw new Error(JSON.stringify(result.violations, null, 2));
+    expect(result.seasonDirs).toEqual(["One Pace/Season 04 - Alabasta - Part 2"]);
+    expect(result.targets[0]!.relPath.startsWith("One Pace/Season 04 - Alabasta - Part 2/")).toBe(true);
+  });
+});
+
+describe("collisions and existing seasons work under both naming forms", () => {
+  test("an existing arc-named episode file is a collision", () => {
+    const inv = inventory({
+      // The run would file S04E01 into the arc folder; that exact file already exists.
+      existingRelPaths: [
+        "One Pace/Season 04 - Post-Enies Lobby/One Pace - S04E01 - Post-Enies Lobby 01.mkv",
+      ],
+    });
+    expect(rulesOf(validatePlan(plan({}, inv), inv))).toContain("collision");
+  });
+
+  test("an existing arc-named season NFO is a collision", () => {
+    const inv = inventory({
+      existingRelPaths: ["One Pace/Season 04 - Post-Enies Lobby/season.nfo"],
+    });
+    expect(rulesOf(validatePlan(plan({}, inv), inv))).toContain("collision");
+  });
+
+  test("an existing arc-named poster is a collision", () => {
+    const inv = inventory({
+      existingRelPaths: ["One Pace/Season 04 - Post-Enies Lobby/poster.jpg"],
+    });
+    expect(rulesOf(validatePlan(plan({}, inv), inv))).toContain("collision");
+  });
+
+  test("the bare-form path is not a collision for a local run, and vice versa", () => {
+    // A local run writes the arc form, so a stale bare-form file does not collide with
+    // it. This is the honest consequence of the two forms coexisting, and it is why
+    // existingSeasons - which is number-based - is the real guard against refiling.
+    const bare = inventory({
+      existingRelPaths: ["One Pace/Season 04/One Pace - S04E01 - Post-Enies Lobby 01.mkv"],
+    });
+    expect(rulesOf(validatePlan(plan({}, bare), bare))).not.toContain("collision");
+
+    const arc = inventory({
+      mode: "tmdb",
+      show: { name: "One Pace", source: "tmdb", existingSeasons: [1, 2, 3] },
+      existingRelPaths: [
+        "One Pace/Season 04 - Post-Enies Lobby/One Pace - S04E01 - Post-Enies Lobby 01.mkv",
+      ],
+    });
+    expect(rulesOf(validatePlan(plan({ mode: "tmdb" }, arc), arc))).not.toContain("collision");
+  });
+
+  test("filing into a season that already exists aborts, whatever its folder is called", () => {
+    // `existingSeasons` is a list of numbers, discovered by parsing folder names, so it
+    // protects an arc-named season exactly as it protects a bare one. The agent-side
+    // test for that parsing is in agent/test/agent.unit.test.ts.
+    for (const mode of ["local", "tmdb"] as const) {
+      const inv = inventory({
+        mode,
+        show: { name: "One Pace", source: mode, existingSeasons: [1, 2, 3, 4] },
+      });
+      expect(rulesOf(validatePlan(plan({ mode }, inv), inv))).toContain("existing_season");
+    }
   });
 });
 
@@ -413,7 +523,7 @@ describe("titles and artwork", () => {
     const result = validatePlan(p, inv);
     if (!result.ok) throw new Error(JSON.stringify(result.violations, null, 2));
     expect(result.targets[0]!.relPath).toBe(
-      "One Pace/Season 04/One Pace - S04E01 - Post-Enies Lobby 01 - 'The Escape'.mkv",
+      "One Pace/Season 04 - Post-Enies Lobby/One Pace - S04E01 - Post-Enies Lobby 01 - 'The Escape'.mkv",
     );
   });
 

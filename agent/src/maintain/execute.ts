@@ -10,6 +10,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import {
   SEASON_NFO_FILE,
   episodeIdOfFile,
+  seasonDirTitleForMode,
   seasonRelDir,
   type Inventory,
   type Plan,
@@ -221,7 +222,18 @@ export async function executePlan(options: ExecuteOptions): Promise<ExecuteResul
 
     // --- season NFOs and artwork -----------------------------------------
     for (const season of plan.seasons) {
-      const dir = join(libraryRoot, seasonRelDir(plan.show, season.season));
+      // Same rule, same inputs as the validator's collision check: in local mode the
+      // folder carries the arc name. The *plan's* seasonTitle is used, never the
+      // per-season override, because the override only affects NFO contents and using
+      // it here would make the executor write a path the validator never checked.
+      const dir = join(
+        libraryRoot,
+        seasonRelDir(
+          plan.show,
+          season.season,
+          seasonDirTitleForMode(plan.mode, season.seasonTitle),
+        ),
+      );
       await mkdirTracked(dir, manifest);
 
       const override = options.seasonOverrides?.get(season.season);

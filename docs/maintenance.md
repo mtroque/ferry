@@ -147,7 +147,7 @@ sanitisation unchanged.
 
 Only after the plan is fully valid:
 
-1. Move/rename videos into `<library>/<Show>/Season NN/`.
+1. Move/rename videos into `<library>/<Show>/<season folder>/` (see [Naming](#naming)).
 2. Write NFOs.
 3. Render artwork from the chosen frames.
 4. Write the run log, `renames.csv`, `undo.json`, `plan.json` and `inventory.json`.
@@ -165,8 +165,29 @@ crash mid-run still leaves a usable manifest.
 ### Naming
 
 ```
-<Show> - SxxExx - <title>.<original ext>
-One Piece - S12E03 - Post-Enies Lobby 03.mkv
+<Show>/<season folder>/<Show> - SxxExx - <title>.<original ext>
+```
+
+The season folder depends on the mode:
+
+| Mode | Folder | Example |
+|---|---|---|
+| `local` | `Season NN - <Arc>` | `One Pace/Season 19 - Enies Lobby/` |
+| `tmdb`  | `Season NN`         | `Silo (2023)/Season 03/` |
+
+Arc-split fan edits are unreadable without the arc name — `Season 19` through
+`Season 23` of One Pace tells you nothing — while a TMDB season title is usually the
+literal string "Season 4", where the suffix would be noise.
+
+**Reading accepts both forms**, padded or not, so a library filed either way is fully
+visible to `scan`, `cleanup` and the validator. The grammar lives in one place,
+[`packages/shared/src/naming.ts`](../packages/shared/src/naming.ts); the mode rule is
+`seasonDirTitleForMode`, which the validator's collision check and the executor both
+call so they cannot build different paths for the same season.
+
+```
+One Pace/Season 19 - Enies Lobby/One Pace - S19E12 - Pirates vs. CP9.mkv
+Silo (2023)/Season 03/Silo (2023) - S03E01 - The Engineer.mkv
 ```
 
 Sanitisation for Windows and SMB: `:` → ` -`, `"` → `'`, and `\ / < > | * ?` plus

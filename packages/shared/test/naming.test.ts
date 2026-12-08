@@ -5,8 +5,12 @@ import {
   episodeRelPath,
   extOf,
   isSanitized,
+  parseSeasonDirName,
   sanitizeForFilename,
   seasonDirName,
+  seasonDirNameForMode,
+  seasonDirTitleForMode,
+  seasonRelDir,
   seasonSidecarRelPaths,
   stripReleaseClutter,
 } from "../src/naming.js";
@@ -67,6 +71,89 @@ describe("stripReleaseClutter", () => {
   test("leaves an already clean name alone", () => {
     expect(stripReleaseClutter("One Pace - S04E01 - Post-Enies Lobby 01.mkv")).toBe(
       "One Pace - S04E01 - Post-Enies Lobby 01",
+    );
+  });
+});
+
+describe("season directories", () => {
+  test("both forms parse", () => {
+    expect(parseSeasonDirName("Season 04")).toEqual({ season: 4, title: null });
+    expect(parseSeasonDirName("Season 19 - Enies Lobby")).toEqual({
+      season: 19,
+      title: "Enies Lobby",
+    });
+    // Unpadded is read too: a hand-made library is not always tidy.
+    expect(parseSeasonDirName("Season 7")).toEqual({ season: 7, title: null });
+    // An arc title may itself contain a dash; the first " - " is the separator.
+    expect(parseSeasonDirName("Season 7 - Arlong Park - Part 2")).toEqual({
+      season: 7,
+      title: "Arlong Park - Part 2",
+    });
+    expect(parseSeasonDirName("  Season 04  ")).toEqual({ season: 4, title: null });
+  });
+
+  test.each([
+    "Season",
+    "Season X",
+    "Specials",
+    // No " - " separator: one odd season name, not a titled season.
+    "Season 01 Extras",
+    // A separator with nothing after it.
+    "Season 01 - ",
+    // Not a season folder at all.
+    "S01",
+  ])("refuses %s", (name) => {
+    expect(parseSeasonDirName(name)).toBeNull();
+  });
+
+  test("the written name is padded, with the title only when given", () => {
+    expect(seasonDirName(4)).toBe("Season 04");
+    expect(seasonDirName(19, "Enies Lobby")).toBe("Season 19 - Enies Lobby");
+    // An empty or whitespace title degrades to the bare form rather than a trailing dash.
+    expect(seasonDirName(4, "")).toBe("Season 04");
+    expect(seasonDirName(4, "   ")).toBe("Season 04");
+  });
+
+  test("the title is sanitized, so the folder is writable on NTFS", () => {
+    expect(seasonDirName(12, "Alabasta: Part 2")).toBe("Season 12 - Alabasta - Part 2");
+    expect(seasonDirName(12, 'Arc "Two"')).toBe("Season 12 - Arc 'Two'");
+    expect(seasonDirName(12, "Arc/Two")).toBe("Season 12 - ArcTwo");
+  });
+
+  test("what the written name parses back to", () => {
+    // Round-trips: whatever a run writes, a later scan can read.
+    for (const [season, title] of [[4, undefined], [19, "Enies Lobby"], [7, "Arlong Park - Part 2"]] as const) {
+      const dir = seasonDirName(season, title);
+      expect(parseSeasonDirName(dir)).toEqual({ season, title: title ?? null });
+    }
+  });
+
+  test("local mode carries the arc title, tmdb mode does not", () => {
+    expect(seasonDirTitleForMode("local", "Enies Lobby")).toBe("Enies Lobby");
+    expect(seasonDirTitleForMode("tmdb", "Season 4")).toBeUndefined();
+    expect(seasonDirTitleForMode("local", undefined)).toBeUndefined();
+
+    expect(seasonDirNameForMode("local", 19, "Enies Lobby")).toBe("Season 19 - Enies Lobby");
+    expect(seasonDirNameForMode("tmdb", 19, "Enies Lobby")).toBe("Season 19");
+  });
+
+  test("the path builders agree with the directory name", () => {
+    const arc = "Enies Lobby";
+    expect(seasonRelDir("One Pace", 19, arc)).toBe("One Pace/Season 19 - Enies Lobby");
+    expect(episodeRelPath("One Pace", 19, 12, "Pirates vs. CP9", ".mkv", arc)).toBe(
+      "One Pace/Season 19 - Enies Lobby/One Pace - S19E12 - Pirates vs. CP9.mkv",
+    );
+    expect(episodeNfoRelPath("One Pace", 19, 12, "Pirates vs. CP9", ".mkv", arc)).toBe(
+      "One Pace/Season 19 - Enies Lobby/One Pace - S19E12 - Pirates vs. CP9.nfo",
+    );
+    expect(seasonSidecarRelPaths("One Pace", 19, arc).every((p) =>
+      p.startsWith("One Pace/Season 19 - Enies Lobby/"),
+    )).toBe(true);
+
+    // Omitting the title keeps every one of them on the bare form.
+    expect(seasonRelDir("Silo (2023)", 3)).toBe("Silo (2023)/Season 03");
+    expect(episodeRelPath("Silo (2023)", 3, 1, "The Engineer", ".mkv")).toBe(
+      "Silo (2023)/Season 03/Silo (2023) - S03E01 - The Engineer.mkv",
     );
   });
 });

@@ -24,9 +24,16 @@ import {
 let env: TestEnv;
 const log = () => new Logger(null, false);
 
-/** One existing season, so season numbering has something to continue from. */
+/**
+ * One existing season, so season numbering has something to continue from.
+ *
+ * Deliberately filed under the arc form, `Season 01 - Romance Dawn`: that is what my
+ * real library looks like, and it means this run only numbers correctly if the season
+ * parser actually reads the arc form. Under the old strict pattern this season was
+ * invisible and the run would have tried to create season 1 on top of it.
+ */
 async function seedExistingSeason(): Promise<void> {
-  const dir = join(env.library, "One Pace", "Season 01");
+  const dir = join(env.library, "One Pace", "Season 01 - Romance Dawn");
   await makeVideo(join(dir, "One Pace - S01E01 - Romance Dawn 01.mkv"));
   await writeFile(
     join(dir, "season.nfo"),
@@ -74,8 +81,9 @@ describe("a clean run", () => {
     expect(result.status).toBe("completed");
     if (result.status !== "completed") return;
 
-    // Existing season was 1, so the new arc lands in season 2.
-    const seasonDir = join(env.library, "One Pace", "Season 02");
+    // Existing season was 1, so the new arc lands in season 2 - and local mode files
+    // it under the arc form, matching the seeded season.
+    const seasonDir = join(env.library, "One Pace", "Season 02 - Post-Enies Lobby");
     for (let i = 1; i <= 3; i++) {
       const video = join(seasonDir, `One Pace - S02E0${i} - Post-Enies Lobby 0${i}.mkv`);
       const nfo = join(seasonDir, `One Pace - S02E0${i} - Post-Enies Lobby 0${i}.nfo`);

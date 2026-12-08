@@ -6,7 +6,14 @@
  */
 import { readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
-import { episodeIdOfFile, extOf, type ArtworkRefs, type MaintenanceMode } from "@ferry/shared";
+import {
+  SEASON_DIR_PATTERN,
+  episodeIdOfFile,
+  extOf,
+  parseSeasonDirName,
+  type ArtworkRefs,
+  type MaintenanceMode,
+} from "@ferry/shared";
 import { VIDEO_EXTENSIONS, type AgentConfig } from "./config.js";
 import { probeVideo } from "./ffprobe.js";
 import { statePaths } from "./paths.js";
@@ -68,20 +75,33 @@ export async function walkVideos(dir: string): Promise<string[]> {
   return (await walkFiles(dir)).filter(isVideo);
 }
 
-export const SEASON_DIR_PATTERN = /^Season\s+(\d+)$/i;
+/**
+ * Re-exported from the shared grammar rather than redefined here.
+ *
+ * It used to be a stricter local copy, `/^Season\s+(\d+)$/i`, which silently made every
+ * `Season 19 - Enies Lobby` folder invisible to `scan` and `cleanup` - an entire
+ * arc-split show reading as zero episodes. One definition, in `@ferry/shared/naming`.
+ */
+export { SEASON_DIR_PATTERN };
+
 const EPISODE_TAG_PATTERN = /\bS(\d{1,4})E(\d{1,4})\b/i;
 
 export interface ParsedLibraryPath {
   show: string;
   season: number;
+  /** The arc title from the folder name, or null for the bare `Season NN` form. */
+  seasonTitle: string | null;
+  /** The season folder's name as it is on disk. */
+  seasonDir: string;
   episode: number | null;
 }
 
 /**
- * `<Show>/Season NN/<Show> - SxxExx - <title>.<ext>` -> its parts.
+ * `<Show>/<season dir>/<Show> - SxxExx - <title>.<ext>` -> its parts.
  *
- * Returns null for anything that does not sit in a `Season NN` folder — a stray file in
- * a show root is reported, never guessed at.
+ * The season folder may be `Season NN` or `Season NN - <Arc>`; both are the library's
+ * convention and both are read. Returns null for anything that does not sit in a season
+ * folder at all - a stray file in a show root is reported, never guessed at.
  */
 export function parseLibraryPath(libraryRoot: string, file: string): ParsedLibraryPath | null {
   const rel = toPosix(relative(resolve(libraryRoot), resolve(file)));
@@ -90,12 +110,18 @@ export function parseLibraryPath(libraryRoot: string, file: string): ParsedLibra
   if (parts.length < 3) return null;
 
   const show = parts[0]!;
-  const seasonMatch = SEASON_DIR_PATTERN.exec(parts[1]!);
-  if (!seasonMatch) return null;
-  const season = Number(seasonMatch[1]);
+  const seasonDir = parts[1]!;
+  const parsed = parseSeasonDirName(seasonDir);
+  if (!parsed) return null;
 
   const tag = EPISODE_TAG_PATTERN.exec(parts[parts.length - 1]!);
-  return { show, season, episode: tag ? Number(tag[2]) : null };
+  return {
+    show,
+    season: parsed.season,
+    seasonTitle: parsed.title,
+    seasonDir,
+    episode: tag ? Number(tag[2]) : null,
+  };
 }
 
 /** Title from an episode NFO sidecar, if it has one. */
@@ -142,15 +168,25 @@ export async function readShowSettings(showDir: string): Promise<ShowSettings | 
   }
 }
 
+/**
+ * Season numbers present in a show folder, under either naming convention.
+ *
+ * This is what makes the validator's "a run may only create a season that does not
+ * exist yet" rule actually bite on an arc-split library: with the old strict pattern
+ * `Season 19 - Enies Lobby` was not seen, so season 19 looked free.
+ */
 export async function listSeasons(showDir: string): Promise<number[]> {
   try {
     const entries = await readdir(showDir, { withFileTypes: true });
-    return entries
-      .filter((e) => e.isDirectory())
-      .map((e) => SEASON_DIR_PATTERN.exec(e.name))
-      .filter((m): m is RegExpExecArray => m !== null)
-      .map((m) => Number(m[1]))
-      .sort((a, b) => a - b);
+    return [
+      ...new Set(
+        entries
+          .filter((e) => e.isDirectory())
+          .map((e) => parseSeasonDirName(e.name))
+          .filter((p): p is NonNullable<typeof p> => p !== null)
+          .map((p) => p.season),
+      ),
+    ].sort((a, b) => a - b);
   } catch {
     return [];
   }
@@ -225,8 +261,15 @@ export class ProbeCache {
 // Index
 // ---------------------------------------------------------------------------
 
-async function artworkFor(libraryRoot: string, show: string, season: number): Promise<ArtworkRefs> {
-  const dir = `${show}/Season ${String(season).padStart(2, "0")}`;
+/**
+ * Season artwork beside the episodes.
+ *
+ * Takes the season folder's real name rather than rebuilding `Season NN`: the folder may
+ * be `Season 19 - Enies Lobby`, and reconstructing the name would look in a directory
+ * that does not exist and silently report no artwork.
+ */
+async function artworkFor(libraryRoot: string, show: string, seasonDir: string): Promise<ArtworkRefs> {
+  const dir = `${show}/${seasonDir}`;
   const refs: ArtworkRefs = {};
   for (const [field, file] of [["poster", "poster.jpg"], ["thumb", "thumb.jpg"]] as const) {
     try {
@@ -285,7 +328,7 @@ export async function buildIndex(
         title: nfoTitle ?? titleFromFilename(path),
         sizeBytes: info.size,
         durationMs: measured.durationMs,
-        artwork: await artworkFor(root, parsed.show, parsed.season),
+        artwork: await artworkFor(root, parsed.show, parsed.seasonDir),
       });
     }
   }

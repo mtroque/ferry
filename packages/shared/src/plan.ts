@@ -16,6 +16,7 @@ import {
   episodeRelPath,
   extOf,
   isSanitized,
+  seasonDirTitleForMode,
   seasonRelDir,
 } from "./naming.js";
 import { isEpisodeId } from "./episode-id.js";
@@ -391,6 +392,19 @@ export function isInsideRoot(child: string, root: string): boolean {
   return c === r || c.startsWith(`${r}/`);
 }
 
+/**
+ * The season-folder title this plan's season is filed under, or undefined for the bare
+ * `Season NN` form. Called from the three places that build a season path, so the
+ * validator cannot compute a target the executor would not write.
+ */
+function seasonDirTitle(
+  plan: Plan,
+  season: number,
+  titles: Map<number, string>,
+): string | undefined {
+  return seasonDirTitleForMode(plan.mode, titles.get(season));
+}
+
 export function validatePlan(raw: unknown, inv: Inventory): PlanValidation {
   const parsed = parsePlan(raw);
   if (!parsed.ok) return parsed;
@@ -487,7 +501,11 @@ export function validatePlan(raw: unknown, inv: Inventory): PlanValidation {
     bySeason.set(ep.season, list);
 
     const ext = extOf(file.path);
-    const relPath = episodeRelPath(plan.show, ep.season, ep.episode, ep.filenameTitle, ext);
+    // In local mode the season folder carries the arc name, so the target path depends
+    // on the plan's own seasonTitle. Both this and the executor route through
+    // `seasonDirNameForMode`, which is what keeps the collision check below honest.
+    const dirTitle = seasonDirTitle(plan, ep.season, seasonTitleBySeason);
+    const relPath = episodeRelPath(plan.show, ep.season, ep.episode, ep.filenameTitle, ext, dirTitle);
     targets.push({
       episodeId: ep.episodeId,
       sourcePath: file.path,
@@ -496,7 +514,14 @@ export function validatePlan(raw: unknown, inv: Inventory): PlanValidation {
       title: ep.title,
       filenameTitle: ep.filenameTitle,
       relPath,
-      nfoRelPath: episodeNfoRelPath(plan.show, ep.season, ep.episode, ep.filenameTitle, ext),
+      nfoRelPath: episodeNfoRelPath(
+        plan.show,
+        ep.season,
+        ep.episode,
+        ep.filenameTitle,
+        ext,
+        dirTitle,
+      ),
     });
   }
 
@@ -652,7 +677,7 @@ export function validatePlan(raw: unknown, inv: Inventory): PlanValidation {
     claim(t.nfoRelPath, t.sourcePath);
   }
   for (const season of bySeason.keys()) {
-    const dir = seasonRelDir(plan.show, season);
+    const dir = seasonRelDir(plan.show, season, seasonDirTitle(plan, season, seasonTitleBySeason));
     claim(`${dir}/${SEASON_NFO_FILE}`, `season ${season}`);
     for (const art of SEASON_ARTWORK_FILES) claim(`${dir}/${art}`, `season ${season}`);
   }
@@ -662,6 +687,8 @@ export function validatePlan(raw: unknown, inv: Inventory): PlanValidation {
     ok: true,
     plan,
     targets,
-    seasonDirs: [...bySeason.keys()].sort((a, b) => a - b).map((s) => seasonRelDir(plan.show, s)),
+    seasonDirs: [...bySeason.keys()]
+      .sort((a, b) => a - b)
+      .map((s) => seasonRelDir(plan.show, s, seasonDirTitle(plan, s, seasonTitleBySeason))),
   };
 }
