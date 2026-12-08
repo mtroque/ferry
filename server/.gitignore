@@ -1,0 +1,6 @@
+# Vercel CLI local state: project link, pulled env, build output.
+.vercel
+
+# Never commit a filled-in environment. The example is the exception.
+.env*
+!.env.example

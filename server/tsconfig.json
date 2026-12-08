@@ -1,0 +1,33 @@
+{
+  "//": [
+    "The server needs its own tsconfig because Vercel typechecks the project from its",
+    "root directory (server/), not from the repo root. Without this it compiled against",
+    "bare ESNext and failed on `console` and `Response`.",
+    "",
+    "`types: [\"node\"]` rather than the repo root's [\"bun\"]: the Vercel function runs on",
+    "the Node runtime. Only `standalone.ts` and the tests need Bun's globals, and those",
+    "are typechecked by the root config, which is what `bun run typecheck` uses."
+  ],
+  "compilerOptions": {
+    "lib": ["ESNext"],
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "moduleDetection": "force",
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "noUncheckedIndexedAccess": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true,
+    "paths": {
+      "@ferry/shared": ["../packages/shared/src/index.ts"],
+      "@ferry/shared/*": ["../packages/shared/src/*"]
+    }
+  },
+  "include": ["src", "scripts", "../packages/shared/src"],
+  "exclude": ["src/standalone.ts", "test"]
+}
