@@ -1,18 +1,18 @@
 import { describe, expect, test, afterEach, beforeEach } from "bun:test";
 import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
-import { crc32Hex, crc32OfBytes, crc32OfFile, crcFromFilename } from "../src/crc32.ts";
-import { parseAgentConfig } from "../src/config.ts";
-import { buildPrompt, extractFencedJson, extractPlan, loadPromptTemplates } from "../src/maintain/claude.ts";
-import { deriveNameFromFilename } from "../src/maintain/inventory.ts";
-import { POSTER_LAYOUT, THUMB_LAYOUT, renderArgs } from "../src/maintain/artwork.ts";
-import { episodeNfo, seasonNfo } from "../src/maintain/nfo.ts";
-import { parseLibraryPath, titleFromFilename } from "../src/library.ts";
-import { parseRange } from "../src/serve.ts";
-import { formatRunId, runPaths, RUN_ID_PATTERN } from "../src/paths.ts";
-import { parseArgs } from "../src/cli.ts";
+import { crc32Hex, crc32OfBytes, crc32OfFile, crcFromFilename } from "../src/crc32.js";
+import { parseAgentConfig } from "../src/config.js";
+import { buildPrompt, extractFencedJson, extractPlan, loadPromptTemplates } from "../src/maintain/claude.js";
+import { deriveNameFromFilename } from "../src/maintain/inventory.js";
+import { POSTER_LAYOUT, THUMB_LAYOUT, renderArgs } from "../src/maintain/artwork.js";
+import { episodeNfo, seasonNfo } from "../src/maintain/nfo.js";
+import { parseLibraryPath, titleFromFilename } from "../src/library.js";
+import { parseRange } from "../src/serve.js";
+import { formatRunId, runPaths, RUN_ID_PATTERN } from "../src/paths.js";
+import { parseArgs } from "../src/cli.js";
 import type { Inventory } from "@ferry/shared";
-import { makeTestEnv, type TestEnv } from "./helpers.ts";
+import { makeTestEnv, type TestEnv } from "./helpers.js";
 
 describe("crc32", () => {
   test("matches the known check value", () => {

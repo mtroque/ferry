@@ -8,8 +8,8 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { ARTWORK_MAX_BYTES, type SyncResponse } from "@ferry/shared";
-import { sha256Hex } from "../src/auth.ts";
-import { episode, id, makeHarness, type Harness } from "./helpers.ts";
+import { sha256Hex } from "../src/auth.js";
+import { episode, id, makeHarness, type Harness } from "./helpers.js";
 
 let h: Harness;
 

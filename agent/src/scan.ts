@@ -12,11 +12,11 @@
  */
 import { mkdir } from "node:fs/promises";
 import type { ArtworkRefs, CatalogEpisodeInput } from "@ferry/shared";
-import { seasonKey, syncArtwork, type ArtworkSyncResult } from "./artwork-sync.ts";
-import type { AgentConfig } from "./config.ts";
-import { buildIndex, saveIndex, type LibraryEntry, type LibraryIndex } from "./library.ts";
-import type { Logger } from "./log.ts";
-import { FerryServerClient } from "./server-client.ts";
+import { seasonKey, syncArtwork, type ArtworkSyncResult } from "./artwork-sync.js";
+import type { AgentConfig } from "./config.js";
+import { buildIndex, saveIndex, type LibraryEntry, type LibraryIndex } from "./library.js";
+import type { Logger } from "./log.js";
+import { FerryServerClient } from "./server-client.js";
 
 export interface ScanResult {
   index: LibraryIndex;

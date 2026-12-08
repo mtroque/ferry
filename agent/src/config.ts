@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { parseToken } from "@ferry/shared";
-import { defaultStateDir } from "./paths.ts";
+import { defaultStateDir } from "./paths.js";
 
 export interface AgentConfig {
   /** Library roots. The first is the default target for new shows. */

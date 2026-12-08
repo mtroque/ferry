@@ -4,8 +4,12 @@
   "workspaces": {
     "": {
       "name": "ferry",
+      "dependencies": {
+        "hono": "^4.6.14",
+      },
       "devDependencies": {
         "@types/bun": "latest",
+        "@types/node": "^22.10.2",
         "typescript": "^5.7.2",
       },
     },

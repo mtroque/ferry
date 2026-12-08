@@ -17,7 +17,7 @@ import {
   prunable,
   targetSet,
   type WindowEpisode,
-} from "../src/window.ts";
+} from "../src/window.js";
 
 const id = (season: number, episode: number) =>
   `${String(season).padStart(2, "0")}${String(episode).padStart(2, "0")}`.repeat(16);

@@ -42,3 +42,9 @@ tmp/
 # os
 .DS_Store
 Thumbs.db
+
+# Vercel CLI local state: project link, pulled env, build output. Appended by
+# `vercel link`; the .env.example negation is ours, or the committed examples vanish.
+.vercel
+.env*
+!.env.example

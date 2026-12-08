@@ -12,10 +12,10 @@
  * The token is printed exactly once and only its sha256 is stored. Losing it means
  * revoking the device and provisioning a new one, which is the correct trade.
  */
-import { isDeviceId, isDeviceRole, type DeviceRole } from "@ferry/shared";
-import { mintCredential } from "../src/auth.ts";
-import { configFromEnv } from "../src/config.ts";
-import { openStore } from "../src/storage/index.ts";
+import { isDeviceId, isDeviceRole, type DeviceRole } from "../src/shared.js";
+import { mintCredential } from "../src/auth.js";
+import { configFromEnv } from "../src/config.js";
+import { openStore } from "../src/storage/index.js";
 
 function flag(name: string): string | undefined {
   const index = process.argv.indexOf(`--${name}`);

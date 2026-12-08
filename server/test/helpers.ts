@@ -5,11 +5,11 @@
  * credentials, no containers. That is the main reason the database choice went the way
  * it did: the store under test is the same code, running the same SQL, as production.
  */
-import { mintCredential } from "../src/auth.ts";
-import { createApp } from "../src/app.ts";
-import type { ServerConfig } from "../src/config.ts";
-import { openSqlite } from "../src/storage/sqlite.ts";
-import { FerryStore } from "../src/storage/store.ts";
+import { mintCredential } from "../src/auth.js";
+import { createApp } from "../src/app.js";
+import type { ServerConfig } from "../src/config.js";
+import { openSqlite } from "../src/storage/sqlite.js";
+import { FerryStore } from "../src/storage/store.js";
 import { RATE_LIMIT_PER_MINUTE } from "@ferry/shared";
 
 export const TEST_CONFIG: ServerConfig = {

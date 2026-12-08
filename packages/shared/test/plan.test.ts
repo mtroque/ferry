@@ -6,8 +6,8 @@ import {
   parsePlan,
   validatePlan,
   type Plan,
-} from "../src/plan.ts";
-import type { Inventory, InventoryFile } from "../src/inventory.ts";
+} from "../src/plan.js";
+import type { Inventory, InventoryFile } from "../src/inventory.js";
 
 const LIB = "/srv/media";
 const DL = "/srv/downloads/onepace";

@@ -13,14 +13,14 @@ it is unnecessary. ferry's answer is to split *state* from *media*.
 
 | Component | Runs on | Owns | Never does |
 |---|---|---|---|
-| [`server`](server/) | Vercel Function (`sin1`) + Turso | catalog, progress, watched flags, device credentials, artwork, change feed | touch video, transcode, stream |
+| [`server`](server/) | Vercel Function (`hnd1`) + Turso | catalog, progress, watched flags, device credentials, artwork, change feed | touch video, transcode, stream |
 | [`agent`](agent/) | the PC (NixOS + Windows) | the media library, video serving, maintenance, cleanup | store playback state |
 | [`android`](android/) | phone **and** tablet | local downloads, playback, the offline event queue | depend on the PC being on to browse |
 | [`tsnet-android`](tsnet-android/) | inside the APK | tailnet membership and a local proxy | anything else |
 
 ```mermaid
 flowchart LR
-  subgraph Cloud["Vercel sin1 + Turso — always on"]
+  subgraph Cloud["Vercel hnd1 + Turso — always on"]
     S["server<br/>Hono on Node<br/>catalog · state · artwork · devices"]
   end
 
@@ -141,16 +141,18 @@ bun test             # 341 TypeScript tests
 Full walkthrough in [docs/deploy-vercel.md](docs/deploy-vercel.md). The short version:
 
 ```bash
-cd server
+# From the repo root: a CLI deploy uploads its working directory, and the function
+# needs the whole bun workspace.
 npx vercel@latest link --yes --project ferry-server
-
-# A Turso database in Singapore, then point the project at it
-npx vercel@latest env add FERRY_DB_URL production
-npx vercel@latest env add FERRY_DB_AUTH_TOKEN production
+npx vercel@latest integration add tursocloud/database \
+  --non-interactive --name ferry-db --billing-plan starter --meta region=hnd1
 npx vercel@latest deploy --prod
 
-# migrations are an explicit step, run from here
-FERRY_DB_URL=… FERRY_DB_AUTH_TOKEN=… bun run server/scripts/migrate.ts
+# migrations are an explicit step, run from a laptop
+npx vercel@latest env pull .env.production.local --environment production --yes
+set -a; . ./.env.production.local; set +a
+bun run server/scripts/migrate.ts && rm .env.production.local
+
 curl -s https://ferry-server.vercel.app/health
 ```
 
@@ -163,8 +165,8 @@ Three devices, three credentials, each revocable on its own. The agent's is prov
 directly, because minting an enrollment code itself needs an agent credential:
 
 ```bash
-FERRY_DB_URL=… FERRY_DB_AUTH_TOKEN=… \
-  bun run server/scripts/provision-device.ts --id pc-agent --role agent
+# with the production environment loaded, as above
+bun run server/scripts/provision-device.ts --id pc-agent --role agent
 ```
 
 Everything after that enrolls — no token is ever typed into a phone:

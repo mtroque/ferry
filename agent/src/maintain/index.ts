@@ -17,16 +17,16 @@ import {
   type PlanViolation,
   type PlannedTarget,
 } from "@ferry/shared";
-import type { AgentConfig } from "../config.ts";
-import { clientFor, toCatalogInput } from "../scan.ts";
-import { buildIndex, saveIndex } from "../library.ts";
-import type { Logger } from "../log.ts";
-import { formatRunId, RUN_ID_PATTERN, runPaths, statePaths, type RunPaths } from "../paths.ts";
-import { seasonKey, syncArtwork } from "../artwork-sync.ts";
-import { requestPlan } from "./claude.ts";
-import { executePlan, type ExecuteResult, type TmdbEpisodeMetadata } from "./execute.ts";
-import { buildInventory, locateShow, writeInventory } from "./inventory.ts";
-import { TmdbClient, buildTmdbContext, type TmdbContext } from "./tmdb.ts";
+import type { AgentConfig } from "../config.js";
+import { clientFor, toCatalogInput } from "../scan.js";
+import { buildIndex, saveIndex } from "../library.js";
+import type { Logger } from "../log.js";
+import { formatRunId, RUN_ID_PATTERN, runPaths, statePaths, type RunPaths } from "../paths.js";
+import { seasonKey, syncArtwork } from "../artwork-sync.js";
+import { requestPlan } from "./claude.js";
+import { executePlan, type ExecuteResult, type TmdbEpisodeMetadata } from "./execute.js";
+import { buildInventory, locateShow, writeInventory } from "./inventory.js";
+import { TmdbClient, buildTmdbContext, type TmdbContext } from "./tmdb.js";
 
 export interface MaintainOptions {
   config: AgentConfig;

@@ -10,7 +10,7 @@
  * trip is single-digit milliseconds and an interactive transaction is affordable.
  */
 import { createClient, type Client } from "@libsql/client";
-import type { Db, DbExecutor, DbResult, DbValue } from "./driver.ts";
+import type { Db, DbExecutor, DbResult, DbValue } from "./driver.js";
 
 export interface LibsqlOptions {
   url: string;

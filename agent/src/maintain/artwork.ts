@@ -9,7 +9,7 @@
  */
 import { copyFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { run } from "../ffprobe.ts";
+import { run } from "../ffprobe.js";
 
 export interface ArtworkLayout {
   width: number;

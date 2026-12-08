@@ -4,17 +4,17 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { createApp } from "../../server/src/app.ts";
-import { mintCredential } from "../../server/src/auth.ts";
-import type { ServerConfig } from "../../server/src/config.ts";
-import { openSqlite } from "../../server/src/storage/sqlite.ts";
-import { FerryStore } from "../../server/src/storage/store.ts";
+import { createApp } from "../../server/src/app.js";
+import { mintCredential } from "../../server/src/auth.js";
+import type { ServerConfig } from "../../server/src/config.js";
+import { openSqlite } from "../../server/src/storage/sqlite.js";
+import { FerryStore } from "../../server/src/storage/store.js";
 import { RATE_LIMIT_PER_MINUTE, type SyncEvent } from "@ferry/shared";
-import { cleanup, decideSeason, groupSeasons } from "../src/cleanup.ts";
-import { Logger } from "../src/log.ts";
-import { scan } from "../src/scan.ts";
-import { FerryServerClient } from "../src/server-client.ts";
-import { exists, listDirs, makeTestEnv, makeVideo, snapshotTree, type TestEnv } from "./helpers.ts";
+import { cleanup, decideSeason, groupSeasons } from "../src/cleanup.js";
+import { Logger } from "../src/log.js";
+import { scan } from "../src/scan.js";
+import { FerryServerClient } from "../src/server-client.js";
+import { exists, listDirs, makeTestEnv, makeVideo, snapshotTree, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
 let store: FerryStore;

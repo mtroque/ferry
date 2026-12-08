@@ -9,7 +9,7 @@
  * Nothing here is a secret except `FERRY_DB_AUTH_TOKEN`, which is set with
  * `vercel env add` and never printed.
  */
-import { RATE_LIMIT_PER_MINUTE } from "@ferry/shared";
+import { RATE_LIMIT_PER_MINUTE } from "./shared.js";
 
 export type StorageConfig =
   | { kind: "libsql"; url: string; authToken: string }
@@ -32,22 +32,36 @@ export class ConfigError extends Error {}
 /**
  * Resolve storage from the environment.
  *
- * `FERRY_DB_URL` wins when set, so production is explicit; `FERRY_SQLITE_PATH` is the
- * local and VPS path. Exactly one of them has to be present — guessing a default
- * database is how you discover you have been writing progress to a file in /tmp.
+ * Three sources, in order:
+ *
+ *   1. `FERRY_DB_URL` / `FERRY_DB_AUTH_TOKEN` — the explicit override. This is what the
+ *      migration and provisioning scripts are run with, and what a hand-provisioned
+ *      Turso database uses.
+ *   2. `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` — set and *owned* by the Vercel
+ *      Marketplace integration. Read directly rather than copied into the names above,
+ *      because the integration rotates them: a copy would keep working right up until
+ *      the rotation, then fail with an opaque 401 from Turso.
+ *   3. `FERRY_SQLITE_PATH` — a local file, for tests and the VPS deployment.
+ *
+ * One of them has to be present. Guessing a default database is how you discover you
+ * have been writing progress to a file in /tmp.
  */
 export function storageFromEnv(env: EnvLike): StorageConfig {
-  const url = env.FERRY_DB_URL?.trim();
+  const url = env.FERRY_DB_URL?.trim() || env.TURSO_DATABASE_URL?.trim();
   const sqlitePath = env.FERRY_SQLITE_PATH?.trim();
 
   if (url && url.length > 0) {
-    const authToken = env.FERRY_DB_AUTH_TOKEN?.trim() ?? "";
+    const authToken =
+      env.FERRY_DB_AUTH_TOKEN?.trim() || env.TURSO_AUTH_TOKEN?.trim() || "";
     // A local `file:` or `http://127.0.0.1` libsql URL legitimately has no token; a
     // remote one without a token is a misconfiguration that would otherwise surface as
     // an opaque 401 from Turso.
     const isLocal = url.startsWith("file:") || /^(libsql|https?):\/\/(127\.0\.0\.1|localhost)/.test(url);
     if (!isLocal && authToken.length === 0) {
-      throw new ConfigError("FERRY_DB_URL is remote but FERRY_DB_AUTH_TOKEN is not set");
+      throw new ConfigError(
+        "a remote database URL is set but no auth token is " +
+          "(FERRY_DB_AUTH_TOKEN, or TURSO_AUTH_TOKEN from the Vercel integration)",
+      );
     }
     return { kind: "libsql", url, authToken };
   }
@@ -57,8 +71,9 @@ export function storageFromEnv(env: EnvLike): StorageConfig {
   }
 
   throw new ConfigError(
-    "no database configured: set FERRY_DB_URL (+ FERRY_DB_AUTH_TOKEN) for Turso, " +
-      "or FERRY_SQLITE_PATH for a local file",
+    "no database configured: set FERRY_DB_URL (+ FERRY_DB_AUTH_TOKEN), or let the " +
+      "Vercel Turso integration provide TURSO_DATABASE_URL (+ TURSO_AUTH_TOKEN), " +
+      "or set FERRY_SQLITE_PATH for a local file",
   );
 }
 

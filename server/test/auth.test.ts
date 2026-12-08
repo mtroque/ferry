@@ -6,8 +6,8 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { MAX_JSON_BODY_BYTES } from "@ferry/shared";
-import { constantTimeEqualHex, mintCredential, sha256Hex } from "../src/auth.ts";
-import { episode, id, makeHarness, type Harness } from "./helpers.ts";
+import { constantTimeEqualHex, mintCredential, sha256Hex } from "../src/auth.js";
+import { episode, id, makeHarness, type Harness } from "./helpers.js";
 
 let h: Harness;
 

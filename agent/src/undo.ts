@@ -6,10 +6,10 @@
  * sitting there was put there by something undo does not know about.
  */
 import { readFile, rename, rm, rmdir, stat } from "node:fs/promises";
-import type { AgentConfig } from "./config.ts";
-import type { Logger } from "./log.ts";
-import { RUN_ID_PATTERN, runPaths } from "./paths.ts";
-import type { UndoManifest } from "./maintain/execute.ts";
+import type { AgentConfig } from "./config.js";
+import type { Logger } from "./log.js";
+import { RUN_ID_PATTERN, runPaths } from "./paths.js";
+import type { UndoManifest } from "./maintain/execute.js";
 
 export interface UndoReport {
   runId: string;

@@ -9,10 +9,10 @@
  * Everything that could have an opinion lives in `app.ts`, which is why the same app
  * also runs under `standalone.ts` on a VPS and under `bun test` with no network.
  */
-import { createApp } from "./app.ts";
-import { ConfigError, configFromEnv } from "./config.ts";
-import { openLibsql } from "./storage/libsql.ts";
-import { FerryStore } from "./storage/store.ts";
+import { createApp } from "./app.js";
+import { ConfigError, configFromEnv } from "./config.js";
+import { openLibsql } from "./storage/libsql.js";
+import { FerryStore } from "./storage/store.js";
 
 const config = configFromEnv(process.env);
 
@@ -20,8 +20,8 @@ if (config.storage.kind !== "libsql") {
   // Falling back to a local file in a serverless function would "work" and then lose
   // every write when the instance recycled, which is far worse than refusing to boot.
   throw new ConfigError(
-    "the Vercel entry requires FERRY_DB_URL (Turso). " +
-      "Set it with: vercel env add FERRY_DB_URL production",
+    "the Vercel entry requires a Turso database. Either connect the Marketplace " +
+      "integration (which sets TURSO_DATABASE_URL), or set FERRY_DB_URL yourself.",
   );
 }
 

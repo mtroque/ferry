@@ -6,9 +6,9 @@
  * locally against a real SQLite file, and it is what makes "move back to a VPS" a
  * configuration change rather than a rewrite — see docs/alt-deploy-vps.md.
  */
-import { createApp, SERVER_VERSION } from "./app.ts";
-import { configFromEnv } from "./config.ts";
-import { openStore } from "./storage/index.ts";
+import { createApp, SERVER_VERSION } from "./app.js";
+import { configFromEnv } from "./config.js";
+import { openStore } from "./storage/index.js";
 
 const config = configFromEnv(process.env);
 const store = await openStore(config.storage);

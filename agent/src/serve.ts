@@ -20,7 +20,7 @@ import { Hono } from "hono";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { isEpisodeId } from "@ferry/shared";
-import type { AgentConfig } from "./config.ts";
+import type { AgentConfig } from "./config.js";
 import {
   buildIndex,
   indexByEpisodeId,
@@ -28,8 +28,8 @@ import {
   saveIndex,
   type LibraryEntry,
   type LibraryIndex,
-} from "./library.ts";
-import type { Logger } from "./log.ts";
+} from "./library.js";
+import type { Logger } from "./log.js";
 
 export const AGENT_VERSION = "0.1.0";
 

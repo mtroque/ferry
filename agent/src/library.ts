@@ -7,9 +7,9 @@
 import { readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { episodeIdOfFile, extOf, type ArtworkRefs, type MaintenanceMode } from "@ferry/shared";
-import { VIDEO_EXTENSIONS, type AgentConfig } from "./config.ts";
-import { probeVideo } from "./ffprobe.ts";
-import { statePaths } from "./paths.ts";
+import { VIDEO_EXTENSIONS, type AgentConfig } from "./config.js";
+import { probeVideo } from "./ffprobe.js";
+import { statePaths } from "./paths.js";
 
 const toPosix = (p: string) => p.replace(/\\/g, "/");
 

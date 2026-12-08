@@ -14,10 +14,10 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PLAN_JSON_SCHEMA, type Inventory, type PlanViolation } from "@ferry/shared";
-import type { AgentConfig } from "../config.ts";
-import { run } from "../ffprobe.ts";
-import type { Logger } from "../log.ts";
-import type { RunPaths } from "../paths.ts";
+import type { AgentConfig } from "../config.js";
+import { run } from "../ffprobe.js";
+import type { Logger } from "../log.js";
+import type { RunPaths } from "../paths.js";
 
 /** Where the prompt templates live: agent/claude/ next to this source tree. */
 export function templatesDir(): string {

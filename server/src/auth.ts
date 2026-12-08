@@ -19,8 +19,8 @@ import {
   ENROLL_CODE_LENGTH,
   parseToken,
   type DeviceRole,
-} from "@ferry/shared";
-import type { DeviceRecord, FerryStore } from "./storage/store.ts";
+} from "./shared.js";
+import type { DeviceRecord, FerryStore } from "./storage/store.js";
 
 export function sha256Hex(value: string | Uint8Array): string {
   return createHash("sha256").update(value).digest("hex");

@@ -9,7 +9,7 @@
  * must never resolve a `bun:` specifier.
  */
 import { Database } from "bun:sqlite";
-import type { Db, DbExecutor, DbResult, DbValue } from "./driver.ts";
+import type { Db, DbExecutor, DbResult, DbValue } from "./driver.js";
 
 /** SELECT-shaped statements return rows; everything else returns a row count. */
 function isQuery(sql: string): boolean {

@@ -33,14 +33,14 @@ The workflow ferry is designed for:
 
 | Component | Runs on | Owns | Never does |
 |---|---|---|---|
-| `server` | Vercel Function (`sin1`) + Turso | catalog rows, playback progress, watched flags, device credentials, artwork bytes, change feed | touch video, transcode, stream |
+| `server` | Vercel Function (`hnd1`) + Turso | catalog rows, playback progress, watched flags, device credentials, artwork bytes, change feed | touch video, transcode, stream |
 | `agent` | the PC (Windows + NixOS) | the media library on disk, video serving, maintenance, cleanup | store playback state |
 | `android` | phone **and** tablet | local downloads, playback, offline event queue | depend on the PC being on to browse |
 | `tsnet-android` | inside the APK | tailnet membership + a local proxy | anything else |
 
 ```mermaid
 flowchart LR
-  subgraph Cloud["Vercel sin1 + Turso ap-southeast-1 — always on"]
+  subgraph Cloud["Vercel hnd1 + Turso ap-northeast-1 — always on"]
     S["server<br/>Hono on the Node runtime<br/>catalog · progress · watched<br/>devices · artwork"]
     DB[("libSQL / SQLite")]
     S --- DB
@@ -237,10 +237,14 @@ into, the media tree.
 ## Repo map
 
 ```
+index.ts           the Vercel entry (default-exported app). At the repo root because a
+                   CLI deploy uploads its working directory, and the function needs the
+                   whole bun workspace. All it does is wire env -> store -> createApp.
 packages/shared/   API types, episode ID, plan validator, the download-window rule,
                    artwork budgets, device/token shapes, test vectors
 server/            Hono app + storage interface. Turso in production, SQLite in tests.
-                   src/index.ts      the Vercel entry (default-exported app)
+                   src/shared.ts     the single relative import of packages/shared
+                   src/index.ts      the same wiring for a server/-rooted deploy
                    src/standalone.ts the Bun entry, for a VPS or a laptop
 agent/             Bun CLI: scan, serve, daemon, maintain, cleanup, undo, devices, enroll
 agent/claude/      skill + prompt templates for `claude -p`

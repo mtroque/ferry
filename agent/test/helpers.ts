@@ -9,9 +9,9 @@ import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { parseAgentConfig, type AgentConfig } from "../src/config.ts";
-import { crc32OfFile } from "../src/crc32.ts";
-import { run } from "../src/ffprobe.ts";
+import { parseAgentConfig, type AgentConfig } from "../src/config.js";
+import { crc32OfFile } from "../src/crc32.js";
+import { run } from "../src/ffprobe.js";
 
 export const FFMPEG = process.env.FERRY_TEST_FFMPEG ?? "ffmpeg";
 export const FFPROBE = process.env.FERRY_TEST_FFPROBE ?? "ffprobe";

@@ -17,16 +17,16 @@
  */
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { loadAgentConfig, type AgentConfig } from "./config.ts";
-import { cleanup } from "./cleanup.ts";
-import { Logger } from "./log.ts";
-import { maintain, pruneRuns } from "./maintain/index.ts";
-import { loadIndex } from "./library.ts";
-import { RUN_ID_PATTERN, formatRunId, statePaths } from "./paths.ts";
-import { daemon } from "./daemon.ts";
-import { clientFor, scan } from "./scan.ts";
-import { serve, AGENT_VERSION } from "./serve.ts";
-import { undoRun } from "./undo.ts";
+import { loadAgentConfig, type AgentConfig } from "./config.js";
+import { cleanup } from "./cleanup.js";
+import { Logger } from "./log.js";
+import { maintain, pruneRuns } from "./maintain/index.js";
+import { loadIndex } from "./library.js";
+import { RUN_ID_PATTERN, formatRunId, statePaths } from "./paths.js";
+import { daemon } from "./daemon.js";
+import { clientFor, scan } from "./scan.js";
+import { serve, AGENT_VERSION } from "./serve.js";
+import { undoRun } from "./undo.js";
 
 const USAGE = `ferry-agent ${AGENT_VERSION}
 

@@ -8,8 +8,8 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EPISODE_ID_WHOLE_FILE_LIMIT, episodeIdOfFile } from "../src/episode-id.ts";
-import { VECTOR_SIZES, vectorBytes, type EpisodeIdVector } from "../src/vectors.ts";
+import { EPISODE_ID_WHOLE_FILE_LIMIT, episodeIdOfFile } from "../src/episode-id.js";
+import { VECTOR_SIZES, vectorBytes, type EpisodeIdVector } from "../src/vectors.js";
 
 const NOTES: Record<number, string> = {
   0: "empty file; size-prefix-only digest",

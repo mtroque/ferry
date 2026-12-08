@@ -44,7 +44,7 @@ export interface TmdbContext {
   imageBase: string;
 }
 
-import type { FetchLike } from "../server-client.ts";
+import type { FetchLike } from "../server-client.js";
 
 const API = "https://api.themoviedb.org/3";
 export const TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/original";

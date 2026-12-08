@@ -24,12 +24,12 @@ import {
   type ArtworkKind,
   type ArtworkRefs,
 } from "@ferry/shared";
-import type { AgentConfig } from "./config.ts";
-import { run } from "./ffprobe.ts";
-import type { LibraryEntry } from "./library.ts";
-import type { Logger } from "./log.ts";
-import { statePaths } from "./paths.ts";
-import type { FerryServerClient } from "./server-client.ts";
+import type { AgentConfig } from "./config.js";
+import { run } from "./ffprobe.js";
+import type { LibraryEntry } from "./library.js";
+import type { Logger } from "./log.js";
+import { statePaths } from "./paths.js";
+import type { FerryServerClient } from "./server-client.js";
 
 /** Quality ladder, applied as offsets from the budget's starting quality. */
 const QUALITY_STEPS = [0, -8, -16, -24, -32];

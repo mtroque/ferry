@@ -13,10 +13,10 @@
  * only ever *reads* the library and pushes what it finds. The worst a bug here can do
  * is register an episode twice.
  */
-import type { AgentConfig } from "./config.ts";
-import type { Logger } from "./log.ts";
-import { clientFor, scan } from "./scan.ts";
-import { startServer, waitForSignal } from "./serve.ts";
+import type { AgentConfig } from "./config.js";
+import type { Logger } from "./log.js";
+import { clientFor, scan } from "./scan.js";
+import { startServer, waitForSignal } from "./serve.js";
 
 export interface DaemonOptions {
   config: AgentConfig;

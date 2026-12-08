@@ -9,7 +9,7 @@ import {
   seasonDirName,
   seasonSidecarRelPaths,
   stripReleaseClutter,
-} from "../src/naming.ts";
+} from "../src/naming.js";
 
 describe("sanitizeForFilename", () => {
   test.each([

@@ -9,11 +9,11 @@
 import { readdir, rm, rmdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { EpisodeState } from "@ferry/shared";
-import type { AgentConfig } from "./config.ts";
-import { buildIndex, isVideo, saveIndex, walkFiles, type LibraryEntry } from "./library.ts";
-import type { Logger } from "./log.ts";
-import { clientFor } from "./scan.ts";
-import { FerryServerClient } from "./server-client.ts";
+import type { AgentConfig } from "./config.js";
+import { buildIndex, isVideo, saveIndex, walkFiles, type LibraryEntry } from "./library.js";
+import type { Logger } from "./log.js";
+import { clientFor } from "./scan.js";
+import { FerryServerClient } from "./server-client.js";
 
 const toPosix = (p: string) => p.replace(/\\/g, "/");
 const GIB = 1024 * 1024 * 1024;

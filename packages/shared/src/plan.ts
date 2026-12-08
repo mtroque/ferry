@@ -8,7 +8,7 @@
  * is wrong about one file is evidence the classification pass was wrong, not that one
  * file is unlucky.
  */
-import type { Inventory, InventoryFile, MaintenanceMode } from "./inventory.ts";
+import type { Inventory, InventoryFile, MaintenanceMode } from "./inventory.js";
 import {
   SEASON_ARTWORK_FILES,
   SEASON_NFO_FILE,
@@ -17,8 +17,8 @@ import {
   extOf,
   isSanitized,
   seasonRelDir,
-} from "./naming.ts";
-import { isEpisodeId } from "./episode-id.ts";
+} from "./naming.js";
+import { isEpisodeId } from "./episode-id.js";
 
 // ---------------------------------------------------------------------------
 // Types

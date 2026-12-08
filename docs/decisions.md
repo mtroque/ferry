@@ -64,15 +64,72 @@ brief said to check rather than assume Bun works, and the answer was that Node i
 Vercel supports best here. Nothing in the server depends on Bun except `standalone.ts`
 and the tests.
 
-**`sin1`, single region.** The Hobby plan allows exactly one function region, which is
-all this needs. The database is in `aws-ap-southeast-1`, also Singapore, so the function
-and its data are next door and an interactive transaction costs single-digit
-milliseconds.
+**One region, and it is `hnd1` (Tokyo) rather than `sin1` (Singapore).** The Hobby plan
+allows exactly one function region, and the brief asked for Singapore — but the
+constraint that actually matters is that the function and the database be in the *same*
+region. A `/sync` costs about a dozen function-to-database round trips, because the merge
+rules are read-then-write inside a transaction, while the device-to-function hop is paid
+once. Co-located in Tokyo that is well under a tenth of a second; split between Singapore
+and Tokyo it is most of a second.
 
-**The server has its own `tsconfig.json`.** Vercel typechecks from the project root
-directory, which is `server/`, not the repo root — without one it compiled against bare
-ESNext and failed on `console` and `Response`. Found by running `vercel build` locally
-rather than at deploy time, which is the only reason it is not a deployment story.
+Turso's Vercel Marketplace offers only `iad1`, `cle1`, `pdx1`, `dub1`, `bom1` and
+`hnd1`, so Singapore was not available for the database and Tokyo is the closest of
+those. Provisioning the database by hand with the Turso CLI in `aws-ap-southeast-1`
+would allow `sin1`; that is now the only reason to prefer the CLI over the Marketplace,
+and it is written down in docs/deploy-vercel.md.
+
+**Marketplace quirks worth remembering:** the free plan is called `starter`, not `free`,
+and without `--meta region=` you silently get `iad1` — the wrong side of the planet.
+
+**The integration's own environment variables are read directly.** It sets
+`TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` and keeps owning them, so `storageFromEnv`
+accepts those names as well as `FERRY_DB_*`. Copying the values across would work right
+up until the integration rotated the token and then fail as an opaque 401 from Turso.
+
+## What deploying actually required
+
+Four things that only a real deploy surfaces. Each is a one-line fix and an afternoon
+without the note.
+
+**The deploy runs from the repo root, and the entry lives there.** A CLI deploy uploads
+the directory it is run from. From `server/` that left the workspace root behind — no
+`bun.lock`, no `packages/shared` — so the remote build fell back to npm and died on
+`workspace:*`. Setting a project Root Directory would also work but is dashboard-only,
+so the entry is a root `index.ts` and the upload is trimmed by `.vercelignore`.
+`server/src/index.ts` is kept as the identical wiring for a `server/`-rooted deploy.
+
+**The entry has to import `hono` itself.** Vercel detects the framework by finding an
+entry that imports the package; a transitive import does not count. So the entry
+constructs the `Hono` instance and passes it to `createApp`, which makes the import load
+bearing — an entry whose only `hono` reference was a decorative unused import is an entry
+someone deletes a line from and breaks the deploy.
+
+**Import specifiers end in `.js`, not `.ts`.** Vercel transpiles each file to `.js` in
+place and does *not* rewrite specifiers, so `./app.ts` in the source becomes a
+non-existent `./app.ts` in the output. Writing `./app.js` while the file is `app.ts` is
+the standard TypeScript/ESM convention, and Bun resolves it too, so this costs nothing
+and `allowImportingTsExtensions` went away with it.
+
+**`server/src/shared.ts` is the only place that reaches into `packages/shared`.** The
+same transpile-in-place behaviour applies to a workspace package's `exports` map, which
+is *not* rewritten — a bare `@ferry/shared` specifier ends up pointing at a `src/index.ts`
+the build has already turned into `src/index.js`. Pointing the exports map at `.js`
+instead just makes the dependency tracer drop the package, because the file does not
+exist on disk. One relative import has no such indirection. The alternative was to give
+`packages/shared` a build step and publish `dist/`, which would mean the deployed server
+runs compiled output while the tests run source — the one property "consumed as source"
+exists to protect. `agent/` still imports by name: it is run directly by Bun and never
+bundled.
+
+**Plus two schema and module details.** The root `package.json` needs
+`"type": "module"`, or the bundled entry loads as CommonJS and every request fails with
+`FUNCTION_INVOCATION_FAILED`. And `vercel.json` rejects every key it does not recognise,
+including a `"//"` comment, so the reasoning for the region lives in the docs.
+
+**The server has its own `tsconfig.json`, and the root declares both Bun and Node types.**
+Vercel typechecks from the project root, and it does not pick up `@types/bun` — so the
+root config lists `["bun", "node"]`. `bun-types` is built on the Node types, so the two
+coexist. Found by running `vercel build` locally rather than at deploy time.
 
 ## Database
 
@@ -488,9 +545,10 @@ Named here rather than left as a surprise:
 * **The agent does not watch the downloads folder.** `maintain` is triggered, never
   automatic — deliberately, but it means a forgotten trigger means a messy folder. The
   daemon re-scans the *library*, not downloads.
-* **The Turso driver is exercised only through its interface.** Every storage test runs
-  against the SQLite driver; the libSQL one is the same SQL over a different transport,
-  but "the same SQL" is an argument, not a test.
+* **The Turso driver has no automated test.** Every storage test runs against the SQLite
+  driver. The libSQL path was verified once by hand against production — BLOB round
+  trips, interactive transactions, the merge rules and the feed — but that was a
+  throwaway script, not a suite, so a regression in it would not be caught.
 * **Download ordering across shows is alphabetical.** With two shows in flight the
   second waits for the first to fill. Fine for one show at a time, arbitrary otherwise.
 * **Episode-level artwork in `local` mode is not rendered**, only season poster/thumb.

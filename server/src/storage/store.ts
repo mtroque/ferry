@@ -27,7 +27,7 @@ import {
   type EpisodeState,
   type SyncChange,
   type SyncEvent,
-} from "@ferry/shared";
+} from "../shared.js";
 import {
   asBytes,
   asInt,
@@ -37,8 +37,8 @@ import {
   type DbExecutor,
   type DbRow,
   type DbValue,
-} from "./driver.ts";
-import { MIGRATIONS, MIGRATIONS_TABLE } from "./schema.ts";
+} from "./driver.js";
+import { MIGRATIONS, MIGRATIONS_TABLE } from "./schema.js";
 
 export type ChangeKind = "state" | "catalog" | "removed";
 

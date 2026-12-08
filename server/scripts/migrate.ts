@@ -12,8 +12,8 @@
  * migrating on a cold start would mean every instance racing to alter the schema, and
  * a failed migration would present as a dead endpoint instead of a failed command.
  */
-import { configFromEnv } from "../src/config.ts";
-import { openStore } from "../src/storage/index.ts";
+import { configFromEnv } from "../src/config.js";
+import { openStore } from "../src/storage/index.js";
 
 const config = configFromEnv(process.env);
 const store = await openStore(config.storage);

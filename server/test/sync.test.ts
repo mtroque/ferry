@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { SyncEvent, SyncResponse } from "@ferry/shared";
-import { episode, id, makeHarness, type Harness } from "./helpers.ts";
+import { episode, id, makeHarness, type Harness } from "./helpers.js";
 
 let h: Harness;
 

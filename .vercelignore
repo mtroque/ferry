@@ -1,0 +1,21 @@
+# The deploy uploads the repo root so the bun workspace resolves (see index.ts), which
+# means everything not needed to build the server has to be excluded explicitly.
+# Without this the upload includes a ~150 MB debug APK.
+
+android/
+tsnet-android/
+docs/
+deploy/
+.git/
+
+# Tests and fixtures: the function does not run them.
+**/test/
+**/testdata/
+packages/shared/scripts/
+
+# Local state and build output.
+.vercel/
+**/build/
+**/.gradle/
+*.apk
+*.aar

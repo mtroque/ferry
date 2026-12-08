@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { episodeIdOfFile } from "@ferry/shared";
-import { Logger } from "../src/log.ts";
-import { scan } from "../src/scan.ts";
-import { ServeIndex, createServeApp } from "../src/serve.ts";
-import { makeTestEnv, makeVideo, type TestEnv } from "./helpers.ts";
+import { Logger } from "../src/log.js";
+import { scan } from "../src/scan.js";
+import { ServeIndex, createServeApp } from "../src/serve.js";
+import { makeTestEnv, makeVideo, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
 let app: ReturnType<typeof createServeApp>;

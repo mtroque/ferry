@@ -1,7 +1,11 @@
 # Deploying the server to Vercel
 
-The server is a Hono app deployed as a Vercel Function in `sin1` (Singapore), backed by
-a Turso database in `aws-ap-southeast-1` (also Singapore). Both free tier.
+The server is a Hono app deployed as a Vercel Function in `hnd1` (Tokyo), backed by a
+Turso database in `aws-ap-northeast-1` (also Tokyo). Both free tier.
+
+Tokyo rather than Singapore because the function and the database have to be in the
+*same* region, and Turso's Marketplace does not offer Singapore — see
+[Why the function is in `hnd1`](#why-the-function-is-in-hnd1-not-sin1).
 
 Nothing here touches video. Video only ever moves from the PC to a device over the
 tailnet; see [architecture.md](./architecture.md).
@@ -27,23 +31,21 @@ It needs you to accept Turso's terms once, in a browser:
 # Opens the terms page; one click, then it is done for the whole team.
 open "https://vercel.com/<team>/~/integrations/accept-terms/tursocloud?source=cli"
 
-cd server
-npx vercel@latest integration add tursocloud/database --name ferry-db --billing-plan free
+# From the repo root (see "Link and deploy" for why the root and not server/).
+npx vercel@latest integration add tursocloud/database \
+  --non-interactive --name ferry-db --billing-plan starter --meta region=hnd1
 ```
 
-Check which variables it set, and what they are called:
+Two details the CLI does not spell out:
 
-```bash
-npx vercel@latest env ls production
-```
+* the free plan is called **`starter`**, not `free`;
+* `--meta region=` accepts only `iad1`, `cle1`, `pdx1`, `dub1`, `bom1`, `hnd1`. Without
+  it you get `iad1`, which is the wrong side of the planet.
 
-The integration names its own variables. ferry wants `FERRY_DB_URL` and
-`FERRY_DB_AUTH_TOKEN`, so map whatever it created onto those:
-
-```bash
-npx vercel@latest env add FERRY_DB_URL production          # the libsql:// URL
-npx vercel@latest env add FERRY_DB_AUTH_TOKEN production   # the auth token
-```
+**Nothing to map.** The integration sets `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`
+and keeps owning them, and the server reads those names directly. Copying them into
+`FERRY_DB_*` would work right up until the integration rotated the token, and then fail
+with an opaque 401 — so don't.
 
 ### Route B — the Turso CLI
 
@@ -70,15 +72,38 @@ npx vercel@latest env add FERRY_DB_AUTH_TOKEN production
 ## 2. Link and deploy
 
 ```bash
-cd server
+# From the repo root, not from server/.
 npx vercel@latest link --yes --project ferry-server
 npx vercel@latest deploy --prod
 ```
 
-The project root is `server/`, not the repo root. Vercel detects Hono from the
-default-exported app in `src/index.ts`, installs the bun workspace from the repo root,
-and builds a single Node-runtime function. `server/vercel.json` pins `regions: ["sin1"]`
-— the Hobby plan allows exactly one region, which is all this needs.
+**Deploy from the repo root.** A CLI deploy uploads the directory it is run from, so
+deploying from `server/` leaves the workspace root behind — no `bun.lock`, no
+`packages/shared` — and the remote build falls back to npm and dies on `workspace:*`.
+That is why the entry Vercel detects is the root `index.ts` and the ignore list is
+`.vercelignore`; everything of substance is still in `server/`.
+
+Vercel detects Hono from the default-exported app in `index.ts`, installs the bun
+workspace, and builds a single Node-runtime function.
+
+### Why the function is in `hnd1`, not `sin1`
+
+`server/vercel.json` pins one region (the Hobby plan allows exactly one), and it is
+Tokyo rather than Singapore. **The function must sit in the same region as the
+database.** The merge rules are read-then-write inside a transaction, so a single
+`/sync` costs around a dozen function-to-database round trips; the device-to-function
+hop is paid once. Co-locating turns a cross-region sync of roughly a second into one of
+under a hundred milliseconds, even though the device is now one long hop from the
+function instead of one short one.
+
+Turso's Marketplace offers `iad1`, `cle1`, `pdx1`, `dub1`, `bom1` and `hnd1` — no
+Singapore — and Tokyo is the closest of those. If you want true Singapore co-location,
+provision the database by hand with the Turso CLI in `aws-ap-southeast-1` (Route B
+above), then set `"regions": ["sin1"]`. That is the only reason Route B still earns its
+place.
+
+Note also that `vercel.json` rejects any key it does not recognise, including a `"//"`
+comment — which is why this explanation is here and not in the file.
 
 Check the build before deploying if you are changing anything structural:
 
@@ -94,7 +119,10 @@ schema, and a failure would present as a dead endpoint rather than a failed comm
 
 ```bash
 cd /path/to/ferry
-FERRY_DB_URL='libsql://…' FERRY_DB_AUTH_TOKEN='…' bun run server/scripts/migrate.ts
+npx vercel@latest env pull .env.production.local --environment production --yes
+set -a; . ./.env.production.local; set +a      # TURSO_DATABASE_URL + TURSO_AUTH_TOKEN
+bun run server/scripts/migrate.ts
+rm .env.production.local                        # it holds a live token
 ```
 
 Idempotent. Run it as often as you like; it reports what it applied and what was already
@@ -121,8 +149,8 @@ The first credential cannot be enrolled, because minting an enrollment code itse
 an `agent` credential. So it is created directly against the database:
 
 ```bash
-FERRY_DB_URL='libsql://…' FERRY_DB_AUTH_TOKEN='…' \
-  bun run server/scripts/provision-device.ts --id pc-agent --role agent --name "desktop"
+# With the production environment loaded, as above.
+bun run server/scripts/provision-device.ts --id pc-agent --role agent --name "desktop"
 ```
 
 It prints the token **once**. Put it in the agent config:
@@ -197,7 +225,7 @@ un-updated ones get a Vercel login page instead of JSON, which surfaces as
 
 | | Free tier | ferry's use |
 |---|---|---|
-| Turso storage | 5 GB | catalog + state + artwork; a 4000-episode library with artwork is tens of MB |
+| Turso storage | 5 GB (`starter`) | catalog + state + artwork; a 4000-episode library with artwork is tens of MB |
 | Turso row writes | 10M/month | three devices syncing every few minutes is a few thousand |
 | Turso row reads | 500M/month | not close |
 | Vercel function invocations | Hobby limits | same order: a handful per device per hour |
@@ -209,8 +237,15 @@ the total against a 512 MB soft budget.
 
 ## Troubleshooting
 
-**Every route 500s, `/health` is fine.** Migrations have not run, or `FERRY_DB_URL` is
+**Every route 500s, `/health` is fine.** Migrations have not run, or the database URL is
 wrong. Run the migrate script; it prints which storage it connected to.
+
+**`FUNCTION_INVOCATION_FAILED` on every route, including `/health`.** The entry failed to
+load. Check `vercel logs --deployment <url>`. The two that have actually happened:
+`"type": "module"` missing from the root `package.json`, and an import specifier ending
+in `.ts` — Vercel transpiles each file to `.js` in place but does not rewrite
+specifiers, so intra-repo imports must be written `./thing.js` even though the file is
+`thing.ts`.
 
 **The function fails to boot.** `src/index.ts` throws if `FERRY_DB_URL` is unset rather
 than falling back to a local file — a serverless function writing progress to its own

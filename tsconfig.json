@@ -5,8 +5,11 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "moduleDetection": "force",
-    "types": ["bun"],
-    "allowImportingTsExtensions": true,
+    // Both, deliberately. Bun's globals are what the agent and the standalone server
+    // use; Node's are what Vercel's typecheck of the deploy entry resolves against,
+    // since it does not pick up @types/bun. bun-types is built on the Node types, so
+    // the two coexist.
+    "types": ["bun", "node"],
     "verbatimModuleSyntax": true,
     "noEmit": true,
     "strict": true,
@@ -19,5 +22,5 @@
       "@ferry/shared/*": ["./packages/shared/src/*"]
     }
   },
-  "include": ["packages/*/src", "packages/*/test", "packages/*/scripts", "server/src", "server/test", "agent/src", "agent/test"]
+  "include": ["index.ts", "packages/*/src", "packages/*/test", "packages/*/scripts", "server/src", "server/test", "agent/src", "agent/test"]
 }

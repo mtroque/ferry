@@ -16,7 +16,7 @@
  * cases, so the phone and the tablet can never disagree about what they should be
  * holding.
  */
-import type { CatalogEpisode, EpisodeState } from "./types.ts";
+import type { CatalogEpisode, EpisodeState } from "./types.js";
 
 /** How many unwatched episodes of each show a device keeps downloaded. */
 export const WINDOW_SIZE = 20;

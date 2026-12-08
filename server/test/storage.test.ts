@@ -6,10 +6,10 @@
  * executes against Turso.
  */
 import { describe, expect, test } from "bun:test";
-import { openSqlite } from "../src/storage/sqlite.ts";
-import { DeviceIdTakenError, FerryStore } from "../src/storage/store.ts";
-import { MIGRATIONS } from "../src/storage/schema.ts";
-import { episode, id, makeStore } from "./helpers.ts";
+import { openSqlite } from "../src/storage/sqlite.js";
+import { DeviceIdTakenError, FerryStore } from "../src/storage/store.js";
+import { MIGRATIONS } from "../src/storage/schema.js";
+import { episode, id, makeStore } from "./helpers.js";
 
 describe("migrations", () => {
   test("a fresh database gets every migration", async () => {

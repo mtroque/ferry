@@ -34,14 +34,14 @@ import {
   type CatalogEpisodeInput,
   type DeviceRole,
   type SyncEvent,
-} from "@ferry/shared";
-import { authenticate, generateEnrollCode, mintCredential, roleAllows, sha256Hex } from "./auth.ts";
-import type { ServerConfig } from "./config.ts";
-import { DeviceIdTakenError, type DeviceRecord, type FerryStore } from "./storage/store.ts";
+} from "./shared.js";
+import { authenticate, generateEnrollCode, mintCredential, roleAllows, sha256Hex } from "./auth.js";
+import type { ServerConfig } from "./config.js";
+import { DeviceIdTakenError, type DeviceRecord, type FerryStore } from "./storage/store.js";
 
 export const SERVER_VERSION = "0.2.0";
 
-type Env = { Variables: { device: DeviceRecord } };
+export type Env = { Variables: { device: DeviceRecord } };
 
 function err(error: string, detail?: string): ApiError {
   return detail === undefined ? { error } : { error, detail };
@@ -51,12 +51,22 @@ export interface AppOptions {
   now?: () => number;
   /** Where log lines go. Injected so tests can assert nothing secret is written. */
   log?: (line: string) => void;
+  /**
+   * The Hono instance to register routes on.
+   *
+   * Exists so a platform entry point can own the construction: Vercel detects the
+   * framework by finding an entry file that imports `hono` itself, and an entry whose
+   * only `hono` reference was a decorative unused import is an entry someone deletes a
+   * line from and breaks the deploy. Passing the instance in makes the import load
+   * bearing. Everything else about the app is identical either way.
+   */
+  app?: Hono<Env>;
 }
 
 export function createApp(store: FerryStore, config: ServerConfig, options: AppOptions = {}) {
   const now = options.now ?? Date.now;
   const log = options.log ?? ((line: string) => console.log(line));
-  const app = new Hono<Env>();
+  const app = options.app ?? new Hono<Env>();
 
   // -----------------------------------------------------------------------
   // Health — unauthenticated, so it is usable as a plain liveness probe.

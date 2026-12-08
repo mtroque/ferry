@@ -15,11 +15,11 @@ import {
   type Plan,
   type PlannedTarget,
 } from "@ferry/shared";
-import type { AgentConfig } from "../config.ts";
-import type { Logger } from "../log.ts";
-import type { RunPaths } from "../paths.ts";
-import { renderSeasonArtwork } from "./artwork.ts";
-import { episodeNfo, seasonNfo } from "./nfo.ts";
+import type { AgentConfig } from "../config.js";
+import type { Logger } from "../log.js";
+import type { RunPaths } from "../paths.js";
+import { renderSeasonArtwork } from "./artwork.js";
+import { episodeNfo, seasonNfo } from "./nfo.js";
 
 const toPosix = (p: string) => p.replace(/\\/g, "/");
 

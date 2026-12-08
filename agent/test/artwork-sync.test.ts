@@ -10,18 +10,18 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ARTWORK_BUDGETS, ARTWORK_MAX_BYTES } from "@ferry/shared";
-import { createApp } from "../../server/src/app.ts";
-import { mintCredential } from "../../server/src/auth.ts";
-import type { ServerConfig } from "../../server/src/config.ts";
-import { openSqlite } from "../../server/src/storage/sqlite.ts";
-import { FerryStore } from "../../server/src/storage/store.ts";
+import { createApp } from "../../server/src/app.js";
+import { mintCredential } from "../../server/src/auth.js";
+import type { ServerConfig } from "../../server/src/config.js";
+import { openSqlite } from "../../server/src/storage/sqlite.js";
+import { FerryStore } from "../../server/src/storage/store.js";
 import { RATE_LIMIT_PER_MINUTE } from "@ferry/shared";
-import { deriveArgs, seasonKey, sha256Hex, syncArtwork } from "../src/artwork-sync.ts";
-import { run } from "../src/ffprobe.ts";
-import type { LibraryEntry } from "../src/library.ts";
-import { Logger } from "../src/log.ts";
-import { FerryServerClient } from "../src/server-client.ts";
-import { makeTestEnv, type TestEnv } from "./helpers.ts";
+import { deriveArgs, seasonKey, sha256Hex, syncArtwork } from "../src/artwork-sync.js";
+import { run } from "../src/ffprobe.js";
+import type { LibraryEntry } from "../src/library.js";
+import { Logger } from "../src/log.js";
+import { FerryServerClient } from "../src/server-client.js";
+import { makeTestEnv, type TestEnv } from "./helpers.js";
 
 const SERVER_CONFIG: ServerConfig = {
   storage: { kind: "sqlite", path: ":memory:" },

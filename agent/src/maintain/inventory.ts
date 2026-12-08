@@ -14,9 +14,9 @@ import {
   type InventoryFile,
   type MaintenanceMode,
 } from "@ferry/shared";
-import type { AgentConfig } from "../config.ts";
-import { crc32OfFile, crcFromFilename } from "../crc32.ts";
-import { extractFrames, probeVideo } from "../ffprobe.ts";
+import type { AgentConfig } from "../config.js";
+import { crc32OfFile, crcFromFilename } from "../crc32.js";
+import { extractFrames, probeVideo } from "../ffprobe.js";
 import {
   decodeXml,
   listSeasons,
@@ -24,9 +24,9 @@ import {
   walkFiles,
   walkVideos,
   type ShowSettings,
-} from "../library.ts";
-import type { Logger } from "../log.ts";
-import type { RunPaths } from "../paths.ts";
+} from "../library.js";
+import type { Logger } from "../log.js";
+import type { RunPaths } from "../paths.js";
 import { readFile } from "node:fs/promises";
 
 const toPosix = (p: string) => p.replace(/\\/g, "/");

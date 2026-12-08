@@ -5,7 +5,7 @@
  * nobody fetched is not "missing metadata", it is a fabrication, so there is no code
  * path here that can produce one.
  */
-import { encodeXml } from "../library.ts";
+import { encodeXml } from "../library.js";
 
 export interface SeasonNfoFields {
   season: number;

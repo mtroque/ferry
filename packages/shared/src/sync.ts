@@ -7,8 +7,8 @@
  * is how the server decides whether to append a change row. Ignored duplicates must
  * not inflate every other client's catch-up.
  */
-import type { EpisodeState, SyncEvent } from "./types.ts";
-import { isEpisodeId } from "./episode-id.ts";
+import type { EpisodeState, SyncEvent } from "./types.js";
+import { isEpisodeId } from "./episode-id.js";
 
 /**
  * Progress at or beyond this fraction of the duration also marks an episode watched.

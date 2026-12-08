@@ -8,8 +8,8 @@ import {
   episodeIdOfFile,
   isEpisodeId,
   sizePrefix,
-} from "../src/episode-id.ts";
-import { vectorBytes, vectorByte, VECTOR_SIZES } from "../src/vectors.ts";
+} from "../src/episode-id.js";
+import { vectorBytes, vectorByte, VECTOR_SIZES } from "../src/vectors.js";
 import vectorsJson from "../testdata/vectors.json";
 
 const dir = await mkdtemp(join(tmpdir(), "ferry-episode-id-"));

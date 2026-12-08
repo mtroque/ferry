@@ -6,8 +6,8 @@ import {
   crossesWatchedThreshold,
   initialState,
   parseSyncEvent,
-} from "../src/sync.ts";
-import type { EpisodeState, SyncEvent } from "../src/types.ts";
+} from "../src/sync.js";
+import type { EpisodeState, SyncEvent } from "../src/types.js";
 
 const ID = "a".repeat(64);
 const DEVICE = "pixel-8";

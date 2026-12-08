@@ -6,10 +6,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { episodeIdOfFile } from "@ferry/shared";
-import { Logger } from "../src/log.ts";
-import { maintain } from "../src/maintain/index.ts";
-import { runPaths } from "../src/paths.ts";
-import { undoRun } from "../src/undo.ts";
+import { Logger } from "../src/log.js";
+import { maintain } from "../src/maintain/index.js";
+import { runPaths } from "../src/paths.js";
+import { undoRun } from "../src/undo.js";
 import {
   exists,
   listDirs,
@@ -19,7 +19,7 @@ import {
   makeVideo,
   snapshotTree,
   type TestEnv,
-} from "./helpers.ts";
+} from "./helpers.js";
 
 let env: TestEnv;
 const log = () => new Logger(null, false);
