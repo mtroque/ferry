@@ -1,8 +1,20 @@
 /**
- * `ferry-agent serve` — the file server the phone downloads from.
+ * `ferry-agent serve` - the file server the devices download from.
  *
  * This is the only component that streams bytes, and it only runs while the PC is on.
- * `GET /health` is how the phone decides whether to enable its download buttons.
+ * `GET /health` is how a device decides whether there is any point starting its tsnet
+ * node. It stays tailnet-only: video never goes near the internet, and this process
+ * never binds a public interface.
+ *
+ * It serves video and nothing else now. Artwork used to be served from here, which
+ * meant the library looked empty whenever the PC was off; artwork lives on the server
+ * instead, and the phone and the tablet draw the full library without the PC.
+ *
+ * Concurrency is left to Bun: each request opens its own `Bun.file` slice and streams
+ * it, so the phone and the tablet pulling different episodes - or the same one - do not
+ * contend on anything. There is no shared handle, no cursor and no lock in the request
+ * path; the only shared state is the episode-ID index, which is read-only between
+ * reindexes.
  */
 import { Hono } from "hono";
 import { stat } from "node:fs/promises";
@@ -171,24 +183,6 @@ export function createServeApp(config: AgentConfig, index: ServeIndex, log: Logg
     return new Response(file.slice(range.start, range.end + 1).stream(), { status: 206, headers });
   });
 
-  app.get("/artwork/:episodeId/:kind", async (c) => {
-    const episodeId = c.req.param("episodeId");
-    const kind = c.req.param("kind");
-    if (!isEpisodeId(episodeId)) return c.json({ error: "invalid_episode_id" }, 400);
-    if (kind !== "poster" && kind !== "thumb") return c.json({ error: "unknown_artwork" }, 404);
-
-    const entry = index.get(episodeId);
-    const rel = entry?.artwork[kind];
-    if (!entry || !rel) return c.json({ error: "no_artwork" }, 404);
-
-    const path = join(entry.libraryRoot, rel);
-    const file = Bun.file(path);
-    if (!(await file.exists())) return c.json({ error: "no_artwork" }, 404);
-    return new Response(file.stream(), {
-      headers: { "content-type": contentTypeFor(path), "cache-control": "public, max-age=86400" },
-    });
-  });
-
   // Rebuilding the index is the one state-changing call, so it needs the token the
   // agent already shares with the server.
   app.post("/reindex", async (c) => {
@@ -203,7 +197,18 @@ export function createServeApp(config: AgentConfig, index: ServeIndex, log: Logg
   return app;
 }
 
-export async function serve(config: AgentConfig, log: Logger): Promise<void> {
+export interface ServeHandle {
+  index: ServeIndex;
+  stop: () => void;
+}
+
+/**
+ * Start the file server and return a handle.
+ *
+ * Separated from `serve` so `daemon` can run the same server alongside its re-scan
+ * timer rather than shelling out to a second process.
+ */
+export async function startServer(config: AgentConfig, log: Logger): Promise<ServeHandle> {
   const index = new ServeIndex(config, log);
   await index.load();
 
@@ -211,21 +216,33 @@ export async function serve(config: AgentConfig, log: Logger): Promise<void> {
   const server = Bun.serve({
     hostname: config.serve.host,
     port: config.serve.port,
-    // A season is tens of gigabytes; the phone downloads one episode at a time.
+    // A season is tens of gigabytes, and two devices may be pulling at once.
     idleTimeout: 255,
     fetch: app.fetch,
   });
 
   log.info(`serving ${index.size} episodes on http://${config.serve.host}:${config.serve.port}`);
-  log.info("publish it on the tailnet with: tailscale serve --bg --https 8443 http://127.0.0.1:" + config.serve.port);
+  log.info(
+    `publish it on the tailnet with: tailscale serve --bg --https 8443 http://127.0.0.1:${config.serve.port}`,
+  );
 
+  return { index, stop: () => void server.stop(true) };
+}
+
+/** Block until SIGINT/SIGTERM, then shut down. */
+export async function waitForSignal(log: Logger, onStop: () => void): Promise<void> {
   await new Promise<void>((done) => {
     for (const signal of ["SIGINT", "SIGTERM"] as const) {
       process.on(signal, () => {
         log.info(`${signal}, shutting down`);
-        void server.stop(true);
+        onStop();
         done();
       });
     }
   });
+}
+
+export async function serve(config: AgentConfig, log: Logger): Promise<void> {
+  const handle = await startServer(config, log);
+  await waitForSignal(log, handle.stop);
 }

@@ -292,16 +292,29 @@ describe("config validation", () => {
   const base = {
     libraryRoots: ["/srv/media"],
     downloadsRoot: "/srv/downloads",
-    server: { url: "http://127.0.0.1:8787/", token: "agent-token-0123456789abcdef" },
+    server: { url: "https://ferry-server.vercel.app/", token: `pc-agent.${"A".repeat(43)}` },
   };
 
   test("defaults are the documented ones", () => {
     const config = parseAgentConfig({ ...base, stateDir: "/var/ferry" }, "t");
-    expect(config.server.url).toBe("http://127.0.0.1:8787");
+    expect(config.server.url).toBe("https://ferry-server.vercel.app");
     expect(config.serve).toEqual({ host: "127.0.0.1", port: 8788 });
     expect(config.keepRuns).toBe(30);
     expect(config.claudePath).toBe("claude");
     expect(config.tmdbApiKey).toBe("");
+    // Derived from the token rather than configured separately, so the two can never
+    // disagree about who this agent is.
+    expect(config.deviceId).toBe("pc-agent");
+    expect(config.server.protectionBypass).toBe("");
+    expect(config.daemon).toEqual({ rescanMinutes: 180 });
+  });
+
+  test("rejects a token that is not <device-id>.<secret>", () => {
+    for (const token of ["agent-token-0123456789abcdef", "pc-agent.", ".secret", "pc-agent.short"]) {
+      expect(() =>
+        parseAgentConfig({ ...base, stateDir: "/var/ferry", server: { ...base.server, token } }, "t"),
+      ).toThrow(/<device-id>\.<secret>/);
+    }
   });
 
   test("refuses a state directory inside a library root", () => {

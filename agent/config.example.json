@@ -2,7 +2,9 @@
   "_comment": [
     "Copy to ~/.config/ferry/agent.json (Linux) or %APPDATA%\\ferry\\agent.json (Windows),",
     "or point FERRY_AGENT_CONFIG at it. Never commit this file with real secrets.",
-    "The server token must match a token with role 'agent' in the server config."
+    "The server token is created with:",
+    "  bun run server/scripts/provision-device.ts --id pc-agent --role agent",
+    "It is printed exactly once; only its hash is stored server-side."
   ],
 
   "libraryRoots": ["/srv/media"],
@@ -12,8 +14,19 @@
   "stateDir": "",
 
   "server": {
-    "url": "http://127.0.0.1:8787",
-    "token": "REPLACE_ME_agent_token_at_least_16_chars"
+    "_url": "The Vercel production URL. The agent only ever talks to it over the public internet.",
+    "url": "https://ferry-server.vercel.app",
+
+    "_token": "Format is <device-id>.<secret>. The device id half must be this agent's id.",
+    "token": "pc-agent.REPLACE_ME_WITH_THE_PRINTED_SECRET",
+
+    "_protectionBypass": [
+      "Only needed if Vercel Deployment Protection is switched on (All Deployments).",
+      "Find it in Vercel: Project -> Settings -> Deployment Protection -> Protection Bypass",
+      "for Automation. Leave empty when protection is off.",
+      "See docs/deploy-vercel.md."
+    ],
+    "protectionBypass": ""
   },
 
   "_tmdbApiKey": "TMDB v3 API key. Leave empty to disable tmdb mode.",
@@ -27,8 +40,11 @@
   "_fontPath": "TrueType font for artwork text. Empty = auto-detect (fc-match on Linux, a system font on Windows).",
   "fontPath": "",
 
+  "_serve": "The tailnet-only file server the devices download video from. Never public.",
   "serve": { "host": "127.0.0.1", "port": 8788 },
 
-  "keepRuns": 30,
-  "deviceId": "pc-agent"
+  "_daemon": "`ferry-agent daemon` runs serve plus a re-scan every rescanMinutes. 0 disables re-scans.",
+  "daemon": { "rescanMinutes": 180 },
+
+  "keepRuns": 30
 }

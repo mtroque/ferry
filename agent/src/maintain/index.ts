@@ -18,11 +18,11 @@ import {
   type PlannedTarget,
 } from "@ferry/shared";
 import type { AgentConfig } from "../config.ts";
-import { toCatalogInput } from "../scan.ts";
+import { clientFor, toCatalogInput } from "../scan.ts";
 import { buildIndex, saveIndex } from "../library.ts";
 import type { Logger } from "../log.ts";
 import { formatRunId, RUN_ID_PATTERN, runPaths, statePaths, type RunPaths } from "../paths.ts";
-import { FerryServerClient } from "../server-client.ts";
+import { seasonKey, syncArtwork } from "../artwork-sync.ts";
 import { requestPlan } from "./claude.ts";
 import { executePlan, type ExecuteResult, type TmdbEpisodeMetadata } from "./execute.ts";
 import { buildInventory, locateShow, writeInventory } from "./inventory.ts";
@@ -149,16 +149,26 @@ export async function maintain(options: MaintainOptions): Promise<MaintainResult
       : {}),
   });
 
-  // --- 5. re-scan and register -------------------------------------------
+  // --- 5. re-scan, push artwork, register ---------------------------------
   if (options.register ?? true) {
     const { index } = await buildIndex(config, { probe: true });
     await saveIndex(config.stateDir, index);
-    const client = new FerryServerClient(config.server.url, config.server.token);
+    const client = clientFor(config);
     const filedIds = new Set(result.filed.map((f) => f.episodeId));
+    const filed = index.entries.filter((e) => filedIds.has(e.episodeId));
+
+    // This run just rendered the season's poster and thumb, so push them before the
+    // catalog rows that reference them. Only the seasons this run touched are
+    // considered; an untouched season's artwork is already up there.
+    const artwork = await syncArtwork(config, log, filed, client);
+
     const registered = await client.registerEpisodes(
-      index.entries.filter((e) => filedIds.has(e.episodeId)).map(toCatalogInput),
+      filed.map((entry) => toCatalogInput(entry, artwork.refs.get(seasonKey(entry)) ?? {})),
     );
-    log.info(`registered ${registered.upserted} new episode(s) with the server`);
+    log.info(
+      `registered ${registered.upserted} new episode(s) with the server; ` +
+        `uploaded ${artwork.uploaded} artwork blob(s)`,
+    );
   }
 
   await finishRun(config, run, log);

@@ -7,6 +7,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
+import { parseToken } from "@ferry/shared";
 import { defaultStateDir } from "./paths.ts";
 
 export interface AgentConfig {
@@ -16,7 +17,17 @@ export interface AgentConfig {
   downloadsRoot: string;
   /** Logs, run manifests, scratch frames, caches. Never inside a library root. */
   stateDir: string;
-  server: { url: string; token: string };
+  server: {
+    /** The Vercel production URL, e.g. https://ferry-server.vercel.app. */
+    url: string;
+    /** `<deviceId>.<secret>`, from `provision-device.ts`. Never logged. */
+    token: string;
+    /**
+     * Vercel Deployment Protection bypass secret. Empty when protection is off.
+     * Sent as `x-vercel-protection-bypass` on every request when set.
+     */
+    protectionBypass: string;
+  };
   /** Empty string disables TMDB mode. */
   tmdbApiKey: string;
   claudePath: string;
@@ -33,7 +44,15 @@ export interface AgentConfig {
   serve: { host: string; port: number };
   /** How many run directories to keep in the state dir. */
   keepRuns: number;
+  /**
+   * This agent's device id. Derived from the server token, because the token's lookup
+   * half *is* the device id - two places to keep in step would be one too many.
+   */
   deviceId: string;
+  daemon: {
+    /** Minutes between automatic re-scans in `ferry-agent daemon`. 0 disables them. */
+    rescanMinutes: number;
+  };
 }
 
 export const VIDEO_EXTENSIONS = [".mkv", ".mp4", ".m4v", ".avi", ".webm", ".ts", ".mov"];
@@ -91,13 +110,29 @@ export function parseAgentConfig(raw: unknown, source: string): AgentConfig {
   const url = requireString(s, "url", `${source}.server`).replace(/\/+$/, "");
   const token = requireString(s, "token", `${source}.server`);
 
+  // The device id is the token's own lookup half, so a mismatched pair is impossible
+  // rather than merely discouraged. A token the server would reject outright is worth
+  // catching here, where the error can name the file.
+  const parsedToken = parseToken(token);
+  if (!parsedToken) {
+    throw new Error(
+      `${source}.server.token must look like "<device-id>.<secret>" - ` +
+        `create one with: bun run server/scripts/provision-device.ts --id pc-agent --role agent`,
+    );
+  }
+
   const serve = (typeof o.serve === "object" && o.serve !== null ? o.serve : {}) as Record<string, unknown>;
+  const daemon = (typeof o.daemon === "object" && o.daemon !== null ? o.daemon : {}) as Record<string, unknown>;
 
   return {
     libraryRoots,
     downloadsRoot,
     stateDir,
-    server: { url, token },
+    server: {
+      url,
+      token,
+      protectionBypass: typeof s.protectionBypass === "string" ? s.protectionBypass.trim() : "",
+    },
     tmdbApiKey: typeof o.tmdbApiKey === "string" ? o.tmdbApiKey : "",
     claudePath: typeof o.claudePath === "string" && o.claudePath.length > 0 ? o.claudePath : "claude",
     ffprobePath: typeof o.ffprobePath === "string" && o.ffprobePath.length > 0 ? o.ffprobePath : "ffprobe",
@@ -109,7 +144,13 @@ export function parseAgentConfig(raw: unknown, source: string): AgentConfig {
       port: typeof serve.port === "number" && Number.isInteger(serve.port) ? serve.port : 8788,
     },
     keepRuns: typeof o.keepRuns === "number" && Number.isInteger(o.keepRuns) && o.keepRuns > 0 ? o.keepRuns : 30,
-    deviceId: typeof o.deviceId === "string" && o.deviceId.length > 0 ? o.deviceId : "pc-agent",
+    deviceId: parsedToken.deviceId,
+    daemon: {
+      rescanMinutes:
+        typeof daemon.rescanMinutes === "number" && Number.isInteger(daemon.rescanMinutes) && daemon.rescanMinutes >= 0
+          ? daemon.rescanMinutes
+          : 180,
+    },
   };
 }
 

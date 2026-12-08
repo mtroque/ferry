@@ -5,41 +5,60 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { createApp } from "../../server/src/app.ts";
-import { parseServerConfig } from "../../server/src/config.ts";
-import { FerryDb } from "../../server/src/db.ts";
-import type { SyncEvent } from "@ferry/shared";
+import { mintCredential } from "../../server/src/auth.ts";
+import type { ServerConfig } from "../../server/src/config.ts";
+import { openSqlite } from "../../server/src/storage/sqlite.ts";
+import { FerryStore } from "../../server/src/storage/store.ts";
+import { RATE_LIMIT_PER_MINUTE, type SyncEvent } from "@ferry/shared";
 import { cleanup, decideSeason, groupSeasons } from "../src/cleanup.ts";
 import { Logger } from "../src/log.ts";
 import { scan } from "../src/scan.ts";
 import { FerryServerClient } from "../src/server-client.ts";
 import { exists, listDirs, makeTestEnv, makeVideo, snapshotTree, type TestEnv } from "./helpers.ts";
 
-const AGENT_TOKEN = "agent-token-0123456789abcdef";
-
 let env: TestEnv;
-let db: FerryDb;
+let store: FerryStore;
 let app: ReturnType<typeof createApp>;
 let client: FerryServerClient;
+let agentToken: string;
 const log = () => new Logger(null, false);
 
-function makeServer() {
-  db = new FerryDb(":memory:");
-  const config = parseServerConfig(
-    { database: ":memory:", tokens: [{ token: AGENT_TOKEN, deviceId: "pc-agent", role: "agent" }] },
-    "test",
-  );
-  app = createApp(db, config);
-  return new FerryServerClient("http://ferry.test", AGENT_TOKEN, (url, init) =>
-    app.fetch(new Request(url, init)),
-  );
+const SERVER_CONFIG: ServerConfig = {
+  storage: { kind: "sqlite", path: ":memory:" },
+  rateLimitPerMinute: RATE_LIMIT_PER_MINUTE,
+  host: "127.0.0.1",
+  port: 0,
+};
+
+async function makeServer(): Promise<FerryServerClient> {
+  store = new FerryStore(openSqlite({ path: ":memory:" }));
+  await store.migrate();
+
+  const credential = mintCredential("pc-agent");
+  await store.createDevice({
+    id: "pc-agent",
+    name: "test agent",
+    role: "agent",
+    tokenHash: credential.tokenHash,
+    now: Date.now(),
+  });
+  agentToken = credential.token;
+
+  app = createApp(store, SERVER_CONFIG, { log: () => {} });
+  return new FerryServerClient({
+    baseUrl: "http://ferry.test",
+    token: agentToken,
+    deviceId: "pc-agent",
+    fetchImpl: (url, init) => app.fetch(new Request(url, init)),
+  });
 }
 
 async function pushEvents(events: SyncEvent[]): Promise<void> {
   const res = await app.fetch(
     new Request("http://ferry.test/sync", {
       method: "POST",
-      headers: { authorization: `Bearer ${AGENT_TOKEN}`, "content-type": "application/json" },
-      body: JSON.stringify({ deviceId: "pixel-8", cursor: "0", events }),
+      headers: { authorization: `Bearer ${agentToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ deviceId: "pc-agent", cursor: "0", events }),
     }),
   );
   if (!res.ok) throw new Error(`sync failed: ${res.status} ${await res.text()}`);
@@ -64,10 +83,10 @@ async function seedLibrary(): Promise<void> {
 
 beforeEach(async () => {
   env = await makeTestEnv();
-  client = makeServer();
+  client = await makeServer();
 });
 afterEach(async () => {
-  db.close();
+  await store.close();
   await env.cleanup();
 });
 
@@ -145,8 +164,13 @@ describe("cleanup refuses to delete what I have not watched", () => {
     await registerAll();
     const before = await snapshotTree(env.library);
 
-    const dead = new FerryServerClient("http://ferry.test", AGENT_TOKEN, () => {
-      throw new Error("ECONNREFUSED");
+    const dead = new FerryServerClient({
+      baseUrl: "http://ferry.test",
+      token: agentToken,
+      deviceId: "pc-agent",
+      fetchImpl: () => {
+        throw new Error("ECONNREFUSED");
+      },
     });
     await expect(cleanup({ config: env.config, log: log(), client: dead })).rejects.toThrow(/ECONNREFUSED/);
     expect(await snapshotTree(env.library)).toEqual(before);
@@ -173,8 +197,8 @@ describe("cleanup deletes a fully watched season", () => {
 
     // Watched state survives the bytes — that is the whole rolling-window premise.
     for (const id of season1) {
-      expect(db.getState(id)!.watched).toBe(true);
-      const row = db.getEpisode(id)!;
+      expect((await store.getState(id))!.watched).toBe(true);
+      const row = (await store.getEpisode(id))!;
       expect(row.availableOnPc).toBe(false);
       expect(row.removedAt).not.toBeNull();
     }
@@ -213,7 +237,7 @@ describe("cleanup deletes a fully watched season", () => {
     expect(report.deletedSeasons.map((s) => s.season)).toEqual([1]);
     expect(report.markedRemoved).toBe(0);
     expect(await snapshotTree(env.library)).toEqual(before);
-    expect(db.getEpisode(bySeason.get(1)![0]!)!.availableOnPc).toBe(true);
+    expect((await store.getEpisode(bySeason.get(1)![0]!))!.availableOnPc).toBe(true);
   }, 60_000);
 
   test("stray videos in a show root are reported, never deleted", async () => {

@@ -42,7 +42,12 @@ export async function makeTestEnv(overrides: Record<string, unknown> = {}): Prom
       libraryRoots: [library],
       downloadsRoot: downloads,
       stateDir: state,
-      server: { url: "http://127.0.0.1:1/unused", token: "test-token-0123456789abcdef" },
+      // A well-formed `<deviceId>.<secret>` pair; the port is deliberately unroutable
+      // so a test that forgets to inject a client fails fast instead of hanging.
+      server: {
+        url: "http://127.0.0.1:1/unused",
+        token: `pc-agent.${"T".repeat(43)}`,
+      },
       claudePath: CLAUDE_STUB,
       ffmpegPath: FFMPEG,
       ffprobePath: FFPROBE,

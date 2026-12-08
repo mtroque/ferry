@@ -1,35 +1,37 @@
 /**
- * `ferry-agent scan` — walk the library, compute IDs, read the NFOs, register with the
- * server.
+ * `ferry-agent scan` - walk the library, compute IDs, read the NFOs, push catalog and
+ * artwork to the server.
  *
  * Scan never renames anything. Renaming only ever happens in `maintain`, against a
  * validated plan; a scan that "fixed" names would be a second, unvalidated path into
  * the library.
+ *
+ * What changed with the move to a hosted server: artwork now goes *up*. The catalog row
+ * no longer points at a file on the PC, it points at a content hash the server holds,
+ * so both devices can draw the full library with the PC switched off.
  */
 import { mkdir } from "node:fs/promises";
-import type { CatalogEpisodeInput } from "@ferry/shared";
+import type { ArtworkRefs, CatalogEpisodeInput } from "@ferry/shared";
+import { seasonKey, syncArtwork, type ArtworkSyncResult } from "./artwork-sync.ts";
 import type { AgentConfig } from "./config.ts";
-import { buildIndex, saveIndex, type LibraryIndex } from "./library.ts";
+import { buildIndex, saveIndex, type LibraryEntry, type LibraryIndex } from "./library.ts";
 import type { Logger } from "./log.ts";
 import { FerryServerClient } from "./server-client.ts";
 
 export interface ScanResult {
   index: LibraryIndex;
   registered: { upserted: number; unchanged: number } | null;
+  artwork: ArtworkSyncResult | null;
   skipped: { path: string; reason: string }[];
 }
 
-export function toCatalogInput(entry: {
-  episodeId: string;
-  show: string;
-  season: number;
-  episode: number;
-  title: string;
-  sizeBytes: number;
-  durationMs: number | null;
-  relPath: string;
-  artwork: CatalogEpisodeInput["artwork"];
-}): CatalogEpisodeInput {
+/**
+ * A library entry becomes a catalog row.
+ *
+ * `artwork` comes from the artwork sync rather than from the entry, because the entry
+ * holds library-relative paths and the catalog holds content hashes.
+ */
+export function toCatalogInput(entry: LibraryEntry, artwork: ArtworkRefs = {}): CatalogEpisodeInput {
   return {
     id: entry.episodeId,
     show: entry.show,
@@ -39,15 +41,24 @@ export function toCatalogInput(entry: {
     sizeBytes: entry.sizeBytes,
     durationMs: entry.durationMs,
     relPath: entry.relPath,
-    artwork: entry.artwork,
+    artwork,
     availableOnPc: true,
   };
+}
+
+export function clientFor(config: AgentConfig): FerryServerClient {
+  return new FerryServerClient({
+    baseUrl: config.server.url,
+    token: config.server.token,
+    protectionBypass: config.server.protectionBypass,
+    deviceId: config.deviceId,
+  });
 }
 
 export async function scan(
   config: AgentConfig,
   log: Logger,
-  options: { register?: boolean; probe?: boolean } = {},
+  options: { register?: boolean; probe?: boolean; client?: FerryServerClient } = {},
 ): Promise<ScanResult> {
   await mkdir(config.stateDir, { recursive: true });
 
@@ -72,18 +83,28 @@ export async function scan(
   }
   for (const [episodeId, paths] of duplicates) {
     if (paths.length > 1) {
-      log.warn(`duplicate content (${episodeId.slice(0, 12)}…) at: ${paths.join(", ")}`);
+      log.warn(`duplicate content (${episodeId.slice(0, 12)}) at: ${paths.join(", ")}`);
     }
   }
 
   await saveIndex(config.stateDir, index);
 
+  const register = options.register ?? true;
+  const client = register ? (options.client ?? clientFor(config)) : null;
+
+  // Artwork first: the catalog rows reference the hashes, so uploading after
+  // registering would leave the devices briefly pointing at blobs that do not exist.
+  const artwork = await syncArtwork(config, log, index.entries, client);
+
   let registered: ScanResult["registered"] = null;
-  if (options.register ?? true) {
-    const client = new FerryServerClient(config.server.url, config.server.token);
-    registered = await client.registerEpisodes(index.entries.map(toCatalogInput));
-    log.info(`registered with server: ${registered.upserted} upserted, ${registered.unchanged} unchanged`);
+  if (client) {
+    registered = await client.registerEpisodes(
+      index.entries.map((entry) => toCatalogInput(entry, artwork.refs.get(seasonKey(entry)) ?? {})),
+    );
+    log.info(
+      `registered with server: ${registered.upserted} upserted, ${registered.unchanged} unchanged`,
+    );
   }
 
-  return { index, registered, skipped };
+  return { index, registered, artwork, skipped };
 }

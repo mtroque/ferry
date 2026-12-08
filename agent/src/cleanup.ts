@@ -12,6 +12,7 @@ import type { EpisodeState } from "@ferry/shared";
 import type { AgentConfig } from "./config.ts";
 import { buildIndex, isVideo, saveIndex, walkFiles, type LibraryEntry } from "./library.ts";
 import type { Logger } from "./log.ts";
+import { clientFor } from "./scan.ts";
 import { FerryServerClient } from "./server-client.ts";
 
 const toPosix = (p: string) => p.replace(/\\/g, "/");
@@ -120,19 +121,27 @@ export interface CleanupOptions {
 
 export async function cleanup(options: CleanupOptions): Promise<CleanupReport> {
   const { config, log } = options;
-  const client = options.client ?? new FerryServerClient(config.server.url, config.server.token);
+  const client = options.client ?? clientFor(config);
 
   log.section(options.dryRun ? "cleanup (dry run)" : "cleanup");
 
-  // Fetched fresh, every run. This is the safety mechanism: if the server is
-  // unreachable this throws, and nothing is deleted.
+  // Fetched fresh, every run, by draining the change feed from cursor 0. This is the
+  // safety mechanism: if the server is unreachable, or any page of the feed fails, this
+  // throws and nothing is deleted. A partial view must never be mistaken for a
+  // complete one, which is why `syncAll` has no "best effort" mode.
   let states: Map<string, EpisodeState>;
   let catalogIds: Set<string>;
   try {
-    states = await client.states();
-    const catalog = await client.catalog();
-    catalogIds = new Set(catalog.episodes.map((e) => e.id));
-    log.info(`server state: ${states.size} episode(s) with state, ${catalogIds.size} in the catalog`);
+    let pages = 0;
+    const snapshot = await client.syncAll("0", () => {
+      pages += 1;
+    });
+    states = snapshot.states;
+    catalogIds = new Set(snapshot.episodes.keys());
+    log.info(
+      `server state: ${states.size} episode(s) with state, ${catalogIds.size} in the catalog ` +
+        `(${pages} page(s) of the change feed)`,
+    );
   } catch (e) {
     log.error(`server unreachable (${(e as Error).message}) - deleting nothing`);
     throw e;

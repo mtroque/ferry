@@ -113,16 +113,17 @@ describe("GET /files/:episodeId", () => {
   });
 });
 
-describe("artwork", () => {
-  test("serves the season poster an episode points at", async () => {
-    const res = await app.request(`/artwork/${episodeId}/poster`);
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toBe("image/jpeg");
+describe("artwork is not served from the PC any more", () => {
+  // Artwork moved to the server so the library is browsable with the PC off. Serving
+  // it from here as well would mean two sources of truth for the same image, and the
+  // one that worked would depend on whether the PC happened to be awake.
+  test("the old /artwork route is gone", async () => {
+    expect((await app.request(`/artwork/${episodeId}/poster`)).status).toBe(404);
+    expect((await app.request(`/artwork/${episodeId}/thumb`)).status).toBe(404);
   });
 
-  test("a missing thumb is 404 rather than an empty image", async () => {
-    expect((await app.request(`/artwork/${episodeId}/thumb`)).status).toBe(404);
-    expect((await app.request(`/artwork/${episodeId}/banner`)).status).toBe(404);
+  test("video is still the only thing this server streams", async () => {
+    expect((await app.request(`/files/${episodeId}`)).status).toBe(200);
   });
 });
 

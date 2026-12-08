@@ -2,13 +2,16 @@
 /**
  * ferry-agent CLI.
  *
- *   scan                      walk the library, compute IDs, register with the server
- *   serve                     file server for the phone (Range support, /health)
+ *   scan                      walk the library, compute IDs, push catalog + artwork
+ *   serve                     file server for the devices (Range support, /health)
+ *   daemon                    serve + periodic re-scan; what starts on login
  *   maintain --show <name>    the Claude Code maintenance pipeline
  *   cleanup                   delete fully watched seasons
  *   undo <run-id>             reverse one maintenance run
  *   runs                      list runs kept in the state directory
  *   status                    config, reachability and index summary
+ *   devices                   list credentials; --revoke <id> to kill one
+ *   enroll                    print a one-time code for a phone or tablet
  *
  * Exit codes: 0 success, 1 unexpected error, 2 a validated abort (nothing changed).
  */
@@ -20,21 +23,24 @@ import { Logger } from "./log.ts";
 import { maintain, pruneRuns } from "./maintain/index.ts";
 import { loadIndex } from "./library.ts";
 import { RUN_ID_PATTERN, formatRunId, statePaths } from "./paths.ts";
-import { scan } from "./scan.ts";
+import { daemon } from "./daemon.ts";
+import { clientFor, scan } from "./scan.ts";
 import { serve, AGENT_VERSION } from "./serve.ts";
-import { FerryServerClient } from "./server-client.ts";
 import { undoRun } from "./undo.ts";
 
 const USAGE = `ferry-agent ${AGENT_VERSION}
 
   ferry-agent scan [--no-register] [--no-probe]
   ferry-agent serve
+  ferry-agent daemon [--rescan-minutes <n>]
   ferry-agent maintain --show <name> [--downloads <dir>] [--rules <text>]
                        [--mode local|tmdb] [--no-register]
   ferry-agent cleanup [--show <name>] [--dry-run]
   ferry-agent undo <run-id>
   ferry-agent runs [--prune]
   ferry-agent status
+  ferry-agent devices [--revoke <device-id>]
+  ferry-agent enroll [--name <label>]
 
 Global:
   --config <path>   agent config file (default: FERRY_AGENT_CONFIG, then the
@@ -102,6 +108,16 @@ async function main(argv: string[]): Promise<number> {
 
     case "serve": {
       await serve(config, log);
+      return 0;
+    }
+
+    case "daemon": {
+      const minutes = str(args.flags, "rescan-minutes");
+      await daemon({
+        config,
+        log,
+        ...(minutes !== undefined && /^\d+$/.test(minutes) ? { rescanMinutes: Number(minutes) } : {}),
+      });
       return 0;
     }
 
@@ -201,7 +217,7 @@ async function main(argv: string[]): Promise<number> {
     }
 
     case "status": {
-      const client = new FerryServerClient(config.server.url, config.server.token);
+      const client = clientFor(config);
       const index = await loadIndex(config.stateDir);
       const reachable = await client.reachable();
       console.log(
@@ -211,7 +227,10 @@ async function main(argv: string[]): Promise<number> {
           `downloads:     ${config.downloadsRoot}`,
           `state dir:     ${config.stateDir}`,
           `server:        ${config.server.url} (${reachable ? "reachable" : "UNREACHABLE"})`,
-          `serve on:      http://${config.serve.host}:${config.serve.port}`,
+          `device id:     ${config.deviceId}`,
+          `protection:    ${config.server.protectionBypass.length > 0 ? "bypass header set" : "none"}`,
+          `serve on:      http://${config.serve.host}:${config.serve.port} (tailnet only)`,
+          `daemon rescan: ${config.daemon.rescanMinutes > 0 ? `${config.daemon.rescanMinutes} min` : "disabled"}`,
           `index:         ${index ? `${index.entries.length} episode(s), built ${new Date(index.builtAt).toISOString()}` : "not built yet (run scan)"}`,
           `tmdb key:      ${config.tmdbApiKey.length > 0 ? "set" : "not set (tmdb mode disabled)"}`,
           `claude:        ${config.claudePath}`,
@@ -219,6 +238,67 @@ async function main(argv: string[]): Promise<number> {
         ].join("\n"),
       );
       return 0;
+    }
+
+    case "devices": {
+      const client = clientFor(config);
+      const revoke = str(args.flags, "revoke");
+      if (revoke !== undefined) {
+        if (revoke === config.deviceId) {
+          console.error(
+            `refusing to revoke this agent's own credential (${revoke}) - ` +
+              `it is what authorises the revocation`,
+          );
+          return 1;
+        }
+        try {
+          await client.revokeDevice(revoke);
+          console.log(`revoked ${revoke}. Its token no longer works; every other device is unaffected.`);
+          return 0;
+        } catch (e) {
+          console.error(`could not revoke ${revoke}: ${(e as Error).message}`);
+          return 1;
+        }
+      }
+
+      const { devices } = await client.listDevices();
+      const when = (ms: number | null) => (ms === null ? "never" : new Date(ms).toISOString());
+      console.log(
+        devices
+          .map(
+            (d) =>
+              `${d.id.padEnd(16)} ${d.role.padEnd(7)} last seen ${when(d.lastSeenAt)}` +
+              (d.revokedAt !== null ? `  REVOKED ${when(d.revokedAt)}` : ""),
+          )
+          .join("\n") || "no devices enrolled",
+      );
+      return 0;
+    }
+
+    case "enroll": {
+      // The code, not a token: the device turns it into its own credential, so no
+      // plaintext secret is ever read off this screen and typed into a phone.
+      const client = clientFor(config);
+      const name = str(args.flags, "name") ?? "";
+      try {
+        const minted = await client.mintEnrollCode(name ? { name } : {});
+        const minutes = Math.round((minted.expiresAt - Date.now()) / 60_000);
+        console.log(
+          [
+            "",
+            `  enrollment code:  ${minted.display}`,
+            "",
+            `  valid for ${minutes} minute(s), single use, role "${minted.role}".`,
+            "  In the ferry app: Settings -> Enroll this device, enter the server URL",
+            "  and this code. The app picks its own device id and keeps its own token.",
+            "",
+          ].join("\n"),
+        );
+        return 0;
+      } catch (e) {
+        console.error(`could not mint an enrollment code: ${(e as Error).message}`);
+        return 1;
+      }
     }
 
     default:
