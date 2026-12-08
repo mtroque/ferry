@@ -67,6 +67,30 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("boolean", "HAVE_TSNET", haveTsnet.toString())
+
+        /**
+         * Ship one ABI.
+         *
+         * libmpv and `libgojni.so` together are ~55 MB *per architecture*, so carrying
+         * all four put both APKs at ~145 MB when only one slice of it can ever execute
+         * on a given device. arm64-v8a covers every Android device worth installing
+         * this on; armeabi-v7a is 32-bit hardware that predates the phone and the
+         * tablet, and x86/x86_64 is emulators.
+         *
+         * Overridable rather than hardcoded, because an emulator build is otherwise a
+         * code edit:
+         *
+         *     ./gradlew assembleDebug -PferryAbis=x86_64
+         *     ./gradlew assembleDebug -PferryAbis=arm64-v8a,x86_64
+         */
+        ndk {
+            abiFilters.addAll(
+                ((findProperty("ferryAbis") as String?) ?: "arm64-v8a")
+                    .split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() },
+            )
+        }
     }
 
     sourceSets {

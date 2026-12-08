@@ -86,11 +86,17 @@ megabytes of native code per architecture).
 | Robolectric pinned to `@Config(sdk = [35])` | Robolectric 4.15 ships Android images up to 35; the pin keeps the queue tests about Room rather than platform versions |
 | No window-size-class library | The adaptive layout turns on one number (600dp). `BoxWithConstraints` measures the pane actually being drawn into, which is more correct when the layout is nested, and needs no dependency. |
 
-A release build should narrow the ABIs — a debug APK carrying four architectures of
-libmpv plus `libgojni.so` is ~160 MB:
+### ABIs
 
-```kotlin
-android.defaultConfig.ndk { abiFilters += listOf("arm64-v8a") }
+Both variants ship **arm64-v8a only**, which is every Android device worth installing
+this on. libmpv plus `libgojni.so` are ~55 MB per architecture and only one slice can
+ever run, so four ABIs cost ~145 MB against 65 MB for one.
+
+The case this breaks is an emulator, so it is a flag rather than a code edit:
+
+```bash
+./gradlew assembleDebug -PferryAbis=x86_64
+./gradlew assembleDebug -PferryAbis=arm64-v8a,x86_64
 ```
 
 ## Shape

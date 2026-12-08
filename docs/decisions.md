@@ -559,6 +559,17 @@ the packaging task with a far worse message.
 **Both v1 and v2 signatures.** v2 is what modern Android verifies; v1 is what some
 installers still want at `minSdk 26`.
 
+**One ABI: `arm64-v8a`.** libmpv and `libgojni.so` are ~55 MB *per architecture*, and
+only one slice can ever execute on a given device, so four ABIs meant ~145 MB of which
+~80 MB was dead weight. Narrowing takes the release APK to 65 MB and the debug one to
+68 MB — a 55% cut, not the three quarters a quarter-of-four-ABIs guess suggests: arm64
+is the largest slice, and ~10 MB of dex and resources is shared by all of them.
+
+Overridable with `-PferryAbis` rather than hardcoded, because the one case the narrow
+build breaks is an emulator, and that should be a flag rather than a code edit:
+`-PferryAbis=x86_64`, or `-PferryAbis=arm64-v8a,x86_64` for both. Dropped: armeabi-v7a
+(32-bit hardware older than either device) and x86 (32-bit emulators).
+
 **`assemble*` uploads the APK to Drive via `finalizedBy`.** Named with its version -
 `ferry-0.1.0-release.apk` - so the folder is a history rather than a single file that
 silently changes meaning. Three details that are the whole reason it is usable:
@@ -626,9 +637,6 @@ Named here rather than left as a surprise:
   driver. The libSQL path was verified once by hand against production — BLOB round
   trips, interactive transactions, the merge rules and the feed — but that was a
   throwaway script, not a suite, so a regression in it would not be caught.
-* **Both APKs carry four ABIs**, so they are ~145 MB each. `abiFilters` narrowed to
-  `arm64-v8a` would cut that by roughly three quarters; it is left wide so one file
-  installs on anything.
 * **Download ordering across shows is alphabetical.** With two shows in flight the
   second waits for the first to fill. Fine for one show at a time, arbitrary otherwise.
 * **Episode-level artwork in `local` mode is not rendered**, only season poster/thumb.
