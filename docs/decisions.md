@@ -537,6 +537,47 @@ image caching, and content addressing removes all three. What is left is a file 
 fetch on miss, and one mutex so twenty rows sharing a poster issue one request — less
 code than configuring a library would have been.
 
+## Release builds
+
+**The release keystore lives outside the repo, at `~/.config/ferry/ferry-release.jks`.**
+Credentials come from `android/keystore.properties` or the matching `FERRY_KEYSTORE*`
+environment variables; both the keystore and the properties file are gitignored. Losing
+the key means Android refuses every future update, because the signature will not match
+what is installed - the only way out is uninstalling ferry and losing its downloads and
+its unflushed event queue. Committing it would let anyone ship an "update" to my phone.
+Rejected: a keystore in the repo (obvious), and `~/.android/debug.keystore` (shared with
+every other project, and regenerated without warning).
+
+**Missing signing credentials fall back to an unsigned release rather than failing.**
+The same shape as the missing tsnet `.aar`: a fresh clone should be able to run
+`assembleDebug` and the tests without being handed a signing key first.
+`assembleRelease` then produces `app-release-unsigned.apk`, which Android refuses to
+install - obvious rather than silently unsigned. The guard checks every credential *and*
+that the keystore file exists, because a half-configured signing block fails deep inside
+the packaging task with a far worse message.
+
+**Both v1 and v2 signatures.** v2 is what modern Android verifies; v1 is what some
+installers still want at `minSdk 26`.
+
+**`assemble*` uploads the APK to Drive via `finalizedBy`.** Named with its version -
+`ferry-0.1.0-release.apk` - so the folder is a history rather than a single file that
+silently changes meaning. Three details that are the whole reason it is usable:
+
+* **`copyto --checksum`.** rclone's default size+mtime comparison would re-upload
+  ~145 MB on every rebuild, because a rebuilt APK always has a fresh mtime.
+* **`-vv`, to tell a transfer from a skip.** "Unchanged skipping" is a DEBUG line, and
+  without it the task reported "uploaded" for a build that transferred nothing - a lie
+  that hides a build which produced no new bytes.
+* **A failed upload warns; it does not fail the build.** Being offline is not a
+  compilation error, and an APK that exists locally is still a usable APK.
+  `-PskipApkSync` / `FERRY_SKIP_APK_SYNC=1` opts out while iterating.
+
+**The default WorkManager initialiser is removed from the manifest.** `FerryApp`
+implements `Configuration.Provider`, and with `androidx.startup.InitializationProvider`
+left in place WorkManager initialises itself first and that Configuration is silently
+ignored. `lintVitalRelease` fails the build over it, which is how it was caught - the
+debug build had been hiding it, because `lintVital` only runs for release.
+
 ## tsnet-android
 
 **A local HTTP proxy, not SOCKS5.** `OkHttp` speaks HTTP proxying natively (`CONNECT`
@@ -585,6 +626,9 @@ Named here rather than left as a surprise:
   driver. The libSQL path was verified once by hand against production — BLOB round
   trips, interactive transactions, the merge rules and the feed — but that was a
   throwaway script, not a suite, so a regression in it would not be caught.
+* **Both APKs carry four ABIs**, so they are ~145 MB each. `abiFilters` narrowed to
+  `arm64-v8a` would cut that by roughly three quarters; it is left wide so one file
+  installs on anything.
 * **Download ordering across shows is alphabetical.** With two shows in flight the
   second waits for the first to fill. Fine for one show at a time, arbitrary otherwise.
 * **Episode-level artwork in `local` mode is not rendered**, only season poster/thumb.

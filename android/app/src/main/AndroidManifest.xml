@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- The only permission ferry needs: downloads go to app-private storage, and
          playback is local. No MANAGE_EXTERNAL_STORAGE, no scoped-storage dance. -->
@@ -19,6 +20,22 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.Ferry">
+
+        <!-- FerryApp implements Configuration.Provider, so WorkManager is initialised
+             on demand with our own Configuration. The default initialiser has to be
+             removed or WorkManager initialises itself first and that Configuration is
+             silently ignored. lintVitalRelease fails the build if this is missing,
+             which is how it was caught. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
 
         <activity
             android:name=".ui.MainActivity"

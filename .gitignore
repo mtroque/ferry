@@ -25,6 +25,11 @@ android/app/libs/*-sources.jar
 config.json
 *.key
 *.pem
+# Android release signing. Losing these means no future build can update an installed
+# app; committing them means anyone can ship an "update" to it.
+*.jks
+*.keystore
+keystore.properties
 *.authkey
 ts-authkey*
 

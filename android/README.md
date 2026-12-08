@@ -18,8 +18,49 @@ decide.
 export ANDROID_HOME="$HOME/Android/Sdk"
 cd android
 ./gradlew :app:assembleDebug          # -> app/build/outputs/apk/debug/app-debug.apk
-./gradlew :app:testDebugUnitTest      # episode-ID vectors, playback policy, sync queue
+./gradlew :app:assembleRelease        # -> app/build/outputs/apk/release/app-release.apk
+./gradlew :app:testDebugUnitTest      # window rule, ID vectors, playback policy, queue
 ./gradlew installDebug                # to a connected device
+```
+
+### Signing
+
+Release builds are signed from `android/keystore.properties`, or the matching
+`FERRY_KEYSTORE`, `FERRY_KEYSTORE_PASSWORD`, `FERRY_KEY_ALIAS` and `FERRY_KEY_PASSWORD`
+environment variables:
+
+```properties
+storeFile=/home/you/.config/ferry/ferry-release.jks
+storePassword=...
+keyAlias=ferry
+keyPassword=...
+```
+
+Both that file and the keystore are gitignored and live outside the repo. **Back them
+up.** Android refuses an update whose signature does not match what is installed, so
+losing the key means uninstalling ferry — and losing its downloads and any events its
+queue has not flushed yet.
+
+Without them the build still works; `assembleRelease` just produces
+`app-release-unsigned.apk`, which cannot be installed.
+
+### Automatic upload
+
+Every `assemble*` uploads its APK to Google Drive via rclone, named with its version:
+
+```
+gdrive:APKs/ferry/ferry-0.1.0-debug.apk
+gdrive:APKs/ferry/ferry-0.1.0-release.apk
+```
+
+It uses `copyto --checksum`, so a rebuild with identical bytes transfers nothing. A
+failed upload is a warning, not a build failure — being offline is not a compilation
+error. To skip it, or to point it elsewhere:
+
+```bash
+./gradlew assembleDebug -PskipApkSync
+FERRY_SKIP_APK_SYNC=1 ./gradlew assembleDebug
+./gradlew assembleRelease -PferryApkRemote=gdrive:somewhere/else
 ```
 
 **The tsnet .aar is optional for building.** If `app/libs/tsnetferry.aar` is missing,
