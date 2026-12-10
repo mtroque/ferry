@@ -102,10 +102,14 @@ arc by arc (while still working with any standard TV/anime library):
   no embedded title metadata; `ferry-agent maintain` automatically fetches official
   episode titles from `https://onepace.net/en/watch` and embeds them in the inventory so
   episodes are named and indexed cleanly.
-* **Queue the next arc in qBittorrent.** `ferry-agent onepace next` checks the latest
-  mainline arc already on disk, in qBittorrent, or previously watched in the server
-  catalog, and queues the next arc's torrent(s) via qBittorrent's Web UI API
-  (`--dry-run` to preview, `--arc <name>` to pick a specific arc or special).
+* **Download and file the next arc automatically.** `ferry-agent onepace next` checks
+  the latest mainline arc already on disk, in qBittorrent, or previously watched in the
+  server catalog, queues the next arc's torrent(s) into an isolated staging folder via
+  qBittorrent's Web UI API, waits for the download to finish, removes the completed
+  torrent entry from qBittorrent (keeping the files), and runs `maintain` automatically.
+  Pass `--background` to hand waiting and `maintain` off to `ferry-agent daemon`,
+  `--no-maintain` to only queue the torrents, `--dry-run` to preview, or `--arc <name>`
+  to pick a specific arc or special.
 
 ## Docs
 
@@ -213,7 +217,8 @@ ferry-agent serve                             local-network video file server (R
 ferry-agent daemon [--rescan-minutes n]       serve + periodic re-scan
 ferry-agent maintain --show <name> [--rules]  optional Claude Code organization pipeline
 ferry-agent cleanup [--dry-run] [--show]      delete fully watched seasons
-ferry-agent onepace next [--dry-run] [--arc]  queue the next One Pace arc in qBittorrent
+ferry-agent onepace next [--background] [--no-maintain] [--dry-run] [--arc <name>]
+                                              download next One Pace arc in qBittorrent and run maintain
 ferry-agent undo <run-id>                     reverse one maintenance run
 ferry-agent runs [--prune]                    list / prune run logs
 ferry-agent status                            config, reachability, index summary

@@ -1,17 +1,19 @@
 /**
  * `ferry-agent onepace next` — queue the next One Pace arc (season) that hasn't been
- * downloaded yet into qBittorrent.
+ * downloaded yet into qBittorrent, then remove the finished torrent(s) from qBittorrent
+ * (keeping the files) and run `ferry-agent maintain --show "One Pace"`.
  *
  * Because `ferry-agent cleanup` deletes watched season folders from disk, "next" is
  * defined as the mainline arc immediately following the highest-indexed arc already
  * present on disk, in qBittorrent, or (best-effort) in the server catalog — rather than
  * backfilling earlier arcs that were already watched and cleaned up.
  */
-import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { parseSeasonDirName } from "@ferry/shared";
 import type { AgentConfig } from "./config.js";
 import type { Logger } from "./log.js";
+import { maintain, type MaintainOptions, type MaintainResult } from "./maintain/index.js";
 import {
   fetchOnePaceCatalog,
   findOnePaceArc,
@@ -21,7 +23,8 @@ import {
   type OnePaceCatalog,
   type SelectedArcTorrent,
 } from "./maintain/onepace.js";
-import { QBittorrentClient, type QBittorrentTorrent } from "./qbittorrent.js";
+import { formatRunId, statePaths } from "./paths.js";
+import { isTorrentComplete, QBittorrentClient, type QBittorrentTorrent } from "./qbittorrent.js";
 import { clientFor } from "./scan.js";
 import type { FerryServerClient } from "./server-client.js";
 
@@ -45,6 +48,19 @@ export interface NextArcSelection {
   } | null;
 }
 
+/** Persisted in `<stateDir>/onepace-pending.json` for `--background` handoff to `daemon`. */
+export interface PendingOnePaceJob {
+  id: string;
+  arcSlug: string;
+  arcTitle: string;
+  seasonNumber: number | null;
+  hashes: string[];
+  downloadsDir: string;
+  createdAt: number;
+}
+
+export type MaintainRunner = (options: MaintainOptions) => Promise<MaintainResult>;
+
 export interface OnePaceNextOptions {
   config: AgentConfig;
   log: Logger;
@@ -54,18 +70,39 @@ export interface OnePaceNextOptions {
   arc?: string;
   /** Override qBittorrent category (defaults to `config.qbittorrent.category`). */
   category?: string;
-  /** Override qBittorrent save path (defaults to `config.qbittorrent.savePath`). */
+  /** Override base save path (defaults to `config.qbittorrent.savePath` or `<downloadsRoot>/one-pace`). */
   savePath?: string;
   /** Skip querying the cloud server catalog for previously cleaned-up seasons. */
   offline?: boolean;
+  /**
+   * Automatically remove finished torrents from qBittorrent and run `maintain` for
+   * One Pace. Defaults to `true`; pass `false` (`--no-maintain`) to only queue torrents.
+   */
+  autoMaintain?: boolean;
+  /**
+   * When `autoMaintain` is true, hand off waiting + `maintain` to `ferry-agent daemon`
+   * via `<stateDir>/onepace-pending.json` instead of blocking in the foreground.
+   */
+  background?: boolean;
+  /** Polling interval in ms while waiting in the foreground (default 5000). */
+  pollIntervalMs?: number;
   /** Dependency injection for tests. */
   catalog?: OnePaceCatalog;
   qbitClient?: QBittorrentClient;
   serverClient?: FerryServerClient;
+  maintainFn?: MaintainRunner;
+  sleepFn?: (ms: number) => Promise<void>;
 }
 
 export interface OnePaceNextReport {
-  status: "queued" | "dry-run" | "already-queued" | "up-to-date";
+  status:
+    | "queued"
+    | "queued-background"
+    | "maintained"
+    | "maintain-aborted"
+    | "dry-run"
+    | "already-queued"
+    | "up-to-date";
   latest: DetectedArc | null;
   target: NextArcSelection["target"];
   torrents: SelectedArcTorrent[];
@@ -73,6 +110,8 @@ export interface OnePaceNextReport {
   alreadyQueued: SelectedArcTorrent[];
   category: string;
   savePath: string;
+  maintainOutcome?: MaintainResult;
+  pendingJob?: PendingOnePaceJob;
 }
 
 /**
@@ -201,12 +240,233 @@ export function selectNextOnePaceArc(
   };
 }
 
-/** Queue the next un-downloaded One Pace arc in qBittorrent. */
+// ---------------------------------------------------------------------------
+// Pending background jobs (stored in <stateDir>/onepace-pending.json)
+// ---------------------------------------------------------------------------
+
+export async function loadPendingOnePaceJobs(stateDir: string): Promise<PendingOnePaceJob[]> {
+  const file = statePaths(stateDir).onePacePendingFile;
+  try {
+    const raw = JSON.parse(await readFile(file, "utf8")) as { jobs?: unknown };
+    return Array.isArray(raw?.jobs) ? (raw.jobs as PendingOnePaceJob[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function savePendingOnePaceJobs(stateDir: string, jobs: PendingOnePaceJob[]): Promise<void> {
+  const file = statePaths(stateDir).onePacePendingFile;
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify({ jobs }, null, 2) + "\n", "utf8");
+}
+
+async function addPendingOnePaceJob(stateDir: string, job: PendingOnePaceJob): Promise<void> {
+  const jobs = await loadPendingOnePaceJobs(stateDir);
+  const filtered = jobs.filter((j) => j.arcSlug !== job.arcSlug);
+  filtered.push(job);
+  await savePendingOnePaceJobs(stateDir, filtered);
+}
+
+// ---------------------------------------------------------------------------
+// Waiting, removing from qBittorrent, and running maintain
+// ---------------------------------------------------------------------------
+
+const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * Resolve the isolated per-arc staging directory. Putting each arc in its own
+ * `<base>/<arcSlug>` folder ensures `maintain` only processes that arc's finished
+ * files even when other downloads sit in `downloadsRoot` or another arc is in flight.
+ */
+function resolveArcSavePath(config: AgentConfig, explicitSavePath: string | undefined, arcSlug: string): string {
+  const base =
+    explicitSavePath && explicitSavePath.length > 0
+      ? explicitSavePath
+      : config.qbittorrent.savePath.length > 0
+        ? config.qbittorrent.savePath
+        : join(config.downloadsRoot, "one-pace");
+  return join(base, arcSlug);
+}
+
+/**
+ * Poll qBittorrent until every hash in `hashes` is complete (`progress >= 1` and not
+ * checking/moving). Tolerates a few initial polls while qBittorrent ingests newly
+ * added magnet links before failing on disappeared torrents.
+ */
+async function waitForTorrentsComplete(options: {
+  qbit: QBittorrentClient;
+  hashes: string[];
+  arcTitle: string;
+  log: Logger;
+  pollIntervalMs: number;
+  sleepFn: (ms: number) => Promise<void>;
+}): Promise<void> {
+  const { qbit, hashes, arcTitle, log, pollIntervalMs, sleepFn } = options;
+  const expected = new Set(hashes.map((h) => h.toLowerCase()));
+  let lastLoggedPct = -1;
+  let missingPolls = 0;
+
+  for (;;) {
+    const list = await qbit.listTorrents(hashes);
+    const byHash = new Map(list.map((t) => [t.hash.toLowerCase(), t]));
+    const present = [...expected].map((h) => byHash.get(h)).filter((t): t is QBittorrentTorrent => Boolean(t));
+
+    if (present.length < expected.size) {
+      missingPolls += 1;
+      // Newly submitted magnets can take a moment to register in qBittorrent.
+      if (missingPolls > 10) {
+        throw new Error(
+          `expected ${expected.size} torrent(s) for "${arcTitle}" in qBittorrent, ` +
+            `but only ${present.length} found (was a torrent removed manually?)`,
+        );
+      }
+      await sleepFn(pollIntervalMs);
+      continue;
+    }
+
+    missingPolls = 0;
+    const doneCount = present.filter(isTorrentComplete).length;
+    const avgPct = Math.floor((present.reduce((sum, t) => sum + t.progress, 0) / present.length) * 100);
+    if (avgPct !== lastLoggedPct) {
+      log.info(`downloading "${arcTitle}": ${avgPct}% (${doneCount}/${present.length} torrent(s) complete)`);
+      lastLoggedPct = avgPct;
+    }
+
+    if (doneCount === present.length) {
+      return;
+    }
+    await sleepFn(pollIntervalMs);
+  }
+}
+
+/**
+ * Remove completed torrents from qBittorrent (keeping their files on disk) and run
+ * `ferry-agent maintain --show "One Pace"` against the arc's staging directory.
+ */
+async function finalizeOnePaceArc(options: {
+  config: AgentConfig;
+  log: Logger;
+  qbit: QBittorrentClient;
+  hashes: string[];
+  downloadsDir: string;
+  arcTitle: string;
+  maintainFn: MaintainRunner;
+}): Promise<MaintainResult> {
+  const { config, log, qbit, hashes, downloadsDir, arcTitle, maintainFn } = options;
+
+  // Remove the torrent entries before moving files so qBittorrent is not left with
+  // broken "Missing Files" entries once `maintain` moves them into the library.
+  log.info(`removing ${hashes.length} completed torrent(s) for "${arcTitle}" from qBittorrent (keeping files)`);
+  await qbit.deleteTorrents(hashes, false);
+
+  log.info(`running maintain for "One Pace" from ${downloadsDir}`);
+  return maintainFn({
+    config,
+    log,
+    showName: "One Pace",
+    downloadsDir,
+    mode: "local",
+    register: true,
+  });
+}
+
+export interface ProcessPendingOptions {
+  config: AgentConfig;
+  log: Logger;
+  qbitClient?: QBittorrentClient;
+  maintainFn?: MaintainRunner;
+}
+
+export interface ProcessPendingResult {
+  checked: number;
+  maintained: string[];
+  dropped: string[];
+  stillPending: number;
+}
+
+/**
+ * Called periodically by `ferry-agent daemon` to finalize any arcs queued with
+ * `ferry-agent onepace next --background`. Does zero network I/O when no jobs are pending.
+ */
+export async function processPendingOnePaceJobs(
+  options: ProcessPendingOptions,
+): Promise<ProcessPendingResult> {
+  const { config, log } = options;
+  const jobs = await loadPendingOnePaceJobs(config.stateDir);
+  if (jobs.length === 0) {
+    return { checked: 0, maintained: [], dropped: [], stillPending: 0 };
+  }
+
+  const qbit =
+    options.qbitClient ??
+    new QBittorrentClient({
+      url: config.qbittorrent.url,
+      username: config.qbittorrent.username,
+      password: config.qbittorrent.password,
+    });
+  const maintainFn = options.maintainFn ?? maintain;
+
+  const remaining: PendingOnePaceJob[] = [];
+  const maintained: string[] = [];
+  const dropped: string[] = [];
+
+  for (const job of jobs) {
+    const list = await qbit.listTorrents(job.hashes);
+    const byHash = new Map(list.map((t) => [t.hash.toLowerCase(), t]));
+    const present = job.hashes
+      .map((h) => byHash.get(h.toLowerCase()))
+      .filter((t): t is QBittorrentTorrent => Boolean(t));
+
+    if (present.length === 0) {
+      log.warn(`daemon: pending One Pace job "${job.arcTitle}" has no torrents left in qBittorrent; dropping job`);
+      dropped.push(job.arcSlug);
+      continue;
+    }
+
+    if (present.length < job.hashes.length || !present.every(isTorrentComplete)) {
+      remaining.push(job);
+      continue;
+    }
+
+    log.info(`daemon: One Pace "${job.arcTitle}" finished downloading; removing from qBittorrent and running maintain`);
+    const outcome = await finalizeOnePaceArc({
+      config,
+      log,
+      qbit,
+      hashes: job.hashes,
+      downloadsDir: job.downloadsDir,
+      arcTitle: job.arcTitle,
+      maintainFn,
+    });
+    if (outcome.status === "aborted") {
+      log.warn(
+        `daemon: maintain aborted for "${job.arcTitle}" (${outcome.violations.length} violation(s)); ` +
+          `leaving files in ${job.downloadsDir} for manual inspection`,
+      );
+    } else if (outcome.status === "completed") {
+      log.info(
+        `daemon: maintain ${outcome.runId} filed ${outcome.result.filed.length} episode(s) for "${job.arcTitle}"`,
+      );
+    }
+    maintained.push(job.arcSlug);
+  }
+
+  await savePendingOnePaceJobs(config.stateDir, remaining);
+  return {
+    checked: jobs.length,
+    maintained,
+    dropped,
+    stillPending: remaining.length,
+  };
+}
+
+/** Queue the next un-downloaded One Pace arc in qBittorrent and optionally run maintain. */
 export async function queueNextOnePaceArc(options: OnePaceNextOptions): Promise<OnePaceNextReport> {
   const { config, log } = options;
   const dryRun = options.dryRun === true;
+  const autoMaintain = options.autoMaintain ?? true;
+  const background = options.background === true;
   const category = options.category ?? config.qbittorrent.category;
-  const savePath = options.savePath ?? config.qbittorrent.savePath;
 
   log.section(dryRun ? "onepace next (dry run)" : "onepace next");
 
@@ -274,14 +534,16 @@ export async function queueNextOnePaceArc(options: OnePaceNextOptions): Promise<
       queued: [],
       alreadyQueued: [],
       category,
-      savePath,
+      savePath: "",
     };
   }
 
+  const target = selection.target;
+  const savePath = resolveArcSavePath(config, options.savePath, target.arc.slug);
   const origin = new URL(catalog.sourceUrl).origin;
-  const torrents = selectArcTorrents(selection.target.arc, origin);
+  const torrents = selectArcTorrents(target.arc, origin);
   if (torrents.length === 0) {
-    throw new Error(`One Pace arc "${selection.target.arc.title}" has no downloadable torrents`);
+    throw new Error(`One Pace arc "${target.arc.title}" has no downloadable torrents`);
   }
 
   const existingHashes = new Set(existingTorrents.map((t) => t.hash.toLowerCase()));
@@ -289,28 +551,15 @@ export async function queueNextOnePaceArc(options: OnePaceNextOptions): Promise<
   const toQueue = torrents.filter((t) => !existingHashes.has(t.hash));
 
   log.info(
-    `next arc: ${selection.target.seasonNumber ? `#${selection.target.seasonNumber} ` : ""}` +
-      `${selection.target.arc.title} (${torrents.length} torrent(s), ${toQueue.length} to queue, ${alreadyQueued.length} already in qBittorrent)`,
+    `next arc: ${target.seasonNumber ? `#${target.seasonNumber} ` : ""}` +
+      `${target.arc.title} (${torrents.length} torrent(s), ${toQueue.length} to queue, ${alreadyQueued.length} already in qBittorrent)`,
   );
-
-  if (toQueue.length === 0) {
-    return {
-      status: "already-queued",
-      latest: selection.latest,
-      target: selection.target,
-      torrents,
-      queued: [],
-      alreadyQueued,
-      category,
-      savePath,
-    };
-  }
 
   if (dryRun) {
     return {
       status: "dry-run",
       latest: selection.latest,
-      target: selection.target,
+      target,
       torrents,
       queued: toQueue,
       alreadyQueued,
@@ -319,21 +568,99 @@ export async function queueNextOnePaceArc(options: OnePaceNextOptions): Promise<
     };
   }
 
-  await qbit.addTorrents({
-    urls: toQueue.map((t) => t.magnetHref),
-    ...(category ? { category } : {}),
-    ...(savePath ? { savePath } : {}),
+  if (toQueue.length > 0) {
+    await mkdir(savePath, { recursive: true });
+    await qbit.addTorrents({
+      urls: toQueue.map((t) => t.magnetHref),
+      ...(category ? { category } : {}),
+      savePath,
+    });
+    log.info(`queued ${toQueue.length} torrent(s) in qBittorrent -> ${savePath} (category: ${category || "none"})`);
+  } else if (!autoMaintain) {
+    return {
+      status: "already-queued",
+      latest: selection.latest,
+      target,
+      torrents,
+      queued: [],
+      alreadyQueued,
+      category,
+      savePath,
+    };
+  }
+
+  if (!autoMaintain) {
+    return {
+      status: "queued",
+      latest: selection.latest,
+      target,
+      torrents,
+      queued: toQueue,
+      alreadyQueued,
+      category,
+      savePath,
+    };
+  }
+
+  const allHashes = torrents.map((t) => t.hash);
+
+  if (background) {
+    const job: PendingOnePaceJob = {
+      id: `${formatRunId(new Date())}-${target.arc.slug}`,
+      arcSlug: target.arc.slug,
+      arcTitle: target.arc.title,
+      seasonNumber: target.seasonNumber,
+      hashes: allHashes,
+      downloadsDir: savePath,
+      createdAt: Date.now(),
+    };
+    await addPendingOnePaceJob(config.stateDir, job);
+    log.info(
+      `registered background job "${job.id}" for ferry-agent daemon ` +
+        `(will remove torrents and run maintain when download finishes)`,
+    );
+    return {
+      status: "queued-background",
+      latest: selection.latest,
+      target,
+      torrents,
+      queued: toQueue,
+      alreadyQueued,
+      category,
+      savePath,
+      pendingJob: job,
+    };
+  }
+
+  // Foreground wait-and-maintain (default).
+  await waitForTorrentsComplete({
+    qbit,
+    hashes: allHashes,
+    arcTitle: target.arc.title,
+    log,
+    pollIntervalMs: options.pollIntervalMs ?? 5_000,
+    sleepFn: options.sleepFn ?? defaultSleep,
   });
-  log.info(`queued ${toQueue.length} torrent(s) in qBittorrent (category: ${category || "none"})`);
+
+  const outcome = await finalizeOnePaceArc({
+    config,
+    log,
+    qbit,
+    hashes: allHashes,
+    downloadsDir: savePath,
+    arcTitle: target.arc.title,
+    maintainFn: options.maintainFn ?? maintain,
+  });
 
   return {
-    status: "queued",
+    status: outcome.status === "aborted" ? "maintain-aborted" : "maintained",
     latest: selection.latest,
-    target: selection.target,
+    target,
     torrents,
     queued: toQueue,
     alreadyQueued,
     category,
     savePath,
+    maintainOutcome: outcome,
   };
 }

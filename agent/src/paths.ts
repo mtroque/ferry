@@ -25,6 +25,7 @@ export interface StatePaths {
   root: string;
   indexFile: string;
   probeCacheFile: string;
+  onePacePendingFile: string;
   logsDir: string;
   runsDir: string;
   scratchDir: string;
@@ -35,6 +36,7 @@ export function statePaths(stateDir: string): StatePaths {
     root: stateDir,
     indexFile: join(stateDir, "index.json"),
     probeCacheFile: join(stateDir, "probe-cache.json"),
+    onePacePendingFile: join(stateDir, "onepace-pending.json"),
     logsDir: join(stateDir, "logs"),
     runsDir: join(stateDir, "runs"),
     scratchDir: join(stateDir, "scratch"),

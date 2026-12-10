@@ -24,8 +24,25 @@ export interface QBittorrentTorrent {
   hash: string;
   name: string;
   state: string;
+  /** Completion ratio in `[0, 1]`. */
+  progress: number;
+  /** Download speed in bytes/sec. */
+  dlspeed: number;
+  /** Estimated seconds remaining (8640000 means infinity in qBittorrent). */
+  eta: number;
   category: string;
   savePath: string;
+}
+
+/**
+ * True when qBittorrent has finished downloading and verifying the torrent's files,
+ * so it is safe to remove the torrent entry and move the files into the library.
+ */
+export function isTorrentComplete(torrent: QBittorrentTorrent): boolean {
+  if (torrent.progress < 1) return false;
+  // Wait for hash checks or internal moves to settle before touching files on disk.
+  const busyStates = new Set(["checkingDL", "checkingUP", "checkingResumeData", "moving", "allocating"]);
+  return !busyStates.has(torrent.state);
 }
 
 export interface AddTorrentsOptions {
@@ -128,9 +145,16 @@ export class QBittorrentClient {
     }
   }
 
-  /** List all torrents currently known to qBittorrent, with infohashes normalized to lowercase. */
-  async listTorrents(): Promise<QBittorrentTorrent[]> {
-    const res = await this.request("/api/v2/torrents/info");
+  /**
+   * List torrents known to qBittorrent, optionally filtered to specific infohashes.
+   * Returned hashes are normalized to lowercase.
+   */
+  async listTorrents(hashes?: string[]): Promise<QBittorrentTorrent[]> {
+    const query =
+      hashes && hashes.length > 0
+        ? `?hashes=${encodeURIComponent(hashes.map((h) => h.toLowerCase()).join("|"))}`
+        : "";
+    const res = await this.request(`/api/v2/torrents/info${query}`);
     if (!res.ok) {
       throw new QBittorrentError(`qBittorrent /api/v2/torrents/info returned HTTP ${res.status}`);
     }
@@ -144,10 +168,36 @@ export class QBittorrentClient {
         hash: typeof t.hash === "string" ? t.hash.toLowerCase() : "",
         name: typeof t.name === "string" ? t.name : "",
         state: typeof t.state === "string" ? t.state : "",
+        progress: typeof t.progress === "number" && Number.isFinite(t.progress) ? t.progress : 0,
+        dlspeed: typeof t.dlspeed === "number" && Number.isFinite(t.dlspeed) ? t.dlspeed : 0,
+        eta: typeof t.eta === "number" && Number.isFinite(t.eta) ? t.eta : 0,
         category: typeof t.category === "string" ? t.category : "",
         savePath: typeof t.save_path === "string" ? t.save_path : "",
       }))
       .filter((t) => t.hash.length > 0);
+  }
+
+  /**
+   * Remove torrents from qBittorrent. Defaults to `deleteFiles = false` so the
+   * downloaded videos remain on disk for `ferry-agent maintain` to move.
+   */
+  async deleteTorrents(hashes: string[], deleteFiles = false): Promise<void> {
+    if (hashes.length === 0) return;
+    const params = new URLSearchParams({
+      hashes: hashes.map((h) => h.toLowerCase()).join("|"),
+      deleteFiles: deleteFiles ? "true" : "false",
+    });
+    const res = await this.request("/api/v2/torrents/delete", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: params.toString(),
+    });
+    if (!res.ok) {
+      const body = (await res.text()).trim();
+      throw new QBittorrentError(
+        `qBittorrent /api/v2/torrents/delete failed (HTTP ${res.status}: ${body || "empty response"})`,
+      );
+    }
   }
 
   /** Queue one or more magnet links or `.torrent` URLs. */

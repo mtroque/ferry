@@ -37,7 +37,8 @@ const USAGE = `ferry-agent ${AGENT_VERSION}
   ferry-agent maintain --show <name> [--downloads <dir>] [--rules <text>]
                        [--mode local|tmdb] [--no-register]
   ferry-agent cleanup [--show <name>] [--dry-run]
-  ferry-agent onepace next [--dry-run] [--arc <name>] [--category <name>]
+  ferry-agent onepace next [--dry-run] [--arc <name>] [--no-maintain]
+                           [--background] [--category <name>]
                            [--save-path <dir>] [--offline]
   ferry-agent undo <run-id>
   ferry-agent runs [--prune]
@@ -195,6 +196,8 @@ async function main(argv: string[]): Promise<number> {
         log,
         dryRun: args.flags.has("dry-run"),
         offline: args.flags.has("offline"),
+        autoMaintain: !args.flags.has("no-maintain"),
+        background: args.flags.has("background"),
         ...(str(args.flags, "arc") ? { arc: str(args.flags, "arc")! } : {}),
         ...(str(args.flags, "category") ? { category: str(args.flags, "category")! } : {}),
         ...(str(args.flags, "save-path") ? { savePath: str(args.flags, "save-path")! } : {}),
@@ -210,18 +213,45 @@ async function main(argv: string[]): Promise<number> {
 
       const target = report.target!;
       const seasonTag = target.seasonNumber ? `Season ${String(target.seasonNumber).padStart(2, "0")} - ` : "";
+
+      if (report.status === "maintain-aborted" && report.maintainOutcome?.status === "aborted") {
+        console.error(
+          `\nonepace next: ${seasonTag}${target.arc.title} downloaded and removed from qBittorrent, ` +
+            `but maintain aborted (${report.maintainOutcome.violations.length} rule violation(s)).\n` +
+            `  files left in: ${report.savePath}\n` +
+            `  log:           ${report.maintainOutcome.run.log}\n` +
+            `  plan:          ${report.maintainOutcome.run.plan}`,
+        );
+        return 2;
+      }
+
+      if (report.status === "maintained" && report.maintainOutcome?.status === "completed") {
+        console.log(
+          `\nonepace next: ${seasonTag}${target.arc.title} downloaded and filed ` +
+            `(${report.maintainOutcome.result.filed.length} episode(s)).\n` +
+            `  log:  ${report.maintainOutcome.run.log}\n` +
+            `  undo: ferry-agent undo ${report.maintainOutcome.runId}`,
+        );
+        return 0;
+      }
+
       const header =
         report.status === "dry-run"
           ? `would queue ${report.queued.length} torrent(s) for ${seasonTag}${target.arc.title}`
           : report.status === "already-queued"
             ? `${seasonTag}${target.arc.title} is already in qBittorrent`
-            : `queued ${report.queued.length} torrent(s) for ${seasonTag}${target.arc.title}`;
+            : report.status === "queued-background"
+              ? `queued ${report.queued.length} torrent(s) for ${seasonTag}${target.arc.title} (handed off to ferry-agent daemon)`
+              : `queued ${report.queued.length} torrent(s) for ${seasonTag}${target.arc.title}`;
 
       console.log(`\nonepace next: ${header}`);
       if (report.latest) {
         console.log(
           `  latest detected: #${report.latest.index + 1} ${report.latest.arc.title} (${report.latest.source})`,
         );
+      }
+      if (report.savePath) {
+        console.log(`  staging dir:     ${report.savePath}`);
       }
       for (const t of report.queued) {
         const meta = [t.resolution ? `${t.resolution}p` : null, t.sizeLabel, t.supersededRange ? `superseded ${t.supersededRange}` : null]
@@ -231,6 +261,9 @@ async function main(argv: string[]): Promise<number> {
       }
       if (report.alreadyQueued.length > 0) {
         console.log(`  (${report.alreadyQueued.length} torrent(s) already in qBittorrent, skipped)`);
+      }
+      if (report.status === "queued-background") {
+        console.log("  ferry-agent daemon will remove the finished torrent(s) and run maintain automatically.");
       }
       return 0;
     }

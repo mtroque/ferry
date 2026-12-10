@@ -15,6 +15,7 @@
  */
 import type { AgentConfig } from "./config.js";
 import type { Logger } from "./log.js";
+import { processPendingOnePaceJobs } from "./onepace-next.js";
 import { clientFor, scan } from "./scan.js";
 import { startServer, waitForSignal } from "./serve.js";
 
@@ -23,6 +24,8 @@ export interface DaemonOptions {
   log: Logger;
   /** Override the configured interval, in minutes. 0 disables re-scanning. */
   rescanMinutes?: number;
+  /** How often to check pending `onepace next --background` jobs, in seconds (default 30). */
+  onePacePollSeconds?: number;
   /** Run one cycle and return, instead of looping. For tests. */
   once?: boolean;
 }
@@ -69,6 +72,21 @@ export async function daemon(options: DaemonOptions): Promise<void> {
   // which is exactly the case the daemon exists to cover.
   await rescanOnce(options);
 
+  let onePaceBusy = false;
+  const checkOnePace = async () => {
+    if (onePaceBusy) return;
+    onePaceBusy = true;
+    try {
+      await processPendingOnePaceJobs({ config, log });
+    } catch (e) {
+      log.warn(`daemon: pending One Pace check failed, will retry: ${(e as Error).message}`);
+    } finally {
+      onePaceBusy = false;
+    }
+  };
+
+  await checkOnePace();
+
   if (options.once) {
     handle.stop();
     return;
@@ -81,8 +99,17 @@ export async function daemon(options: DaemonOptions): Promise<void> {
         }, minutes * 60_000)
       : undefined;
 
+  const onePaceSeconds = options.onePacePollSeconds ?? 30;
+  const onePaceTimer =
+    onePaceSeconds > 0
+      ? setInterval(() => {
+          void checkOnePace();
+        }, onePaceSeconds * 1_000)
+      : undefined;
+
   await waitForSignal(log, () => {
     if (timer) clearInterval(timer);
+    if (onePaceTimer) clearInterval(onePaceTimer);
     handle.stop();
   });
 }
