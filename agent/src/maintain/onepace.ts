@@ -10,16 +10,44 @@ import type { FetchLike } from "../server-client.js";
 
 export const ONE_PACE_WATCH_URL = "https://onepace.net/en/watch";
 
+export interface OnePaceDownloadScope {
+  complete: boolean;
+  count: number;
+  range: string;
+}
+
+export interface OnePaceDownload {
+  /** 40-char BitTorrent infohash (lowercase). Empty when this entry only points at a batch. */
+  id: string;
+  resolution: number | null;
+  /** Standard cut is null; alternates include "extended" or "alternate_g8". */
+  cut: string | null;
+  magnetHref: string | null;
+  /** Relative path on onepace.net (e.g. `/torrents/<hash>.torrent`). */
+  torrentHref: string | null;
+  nyaaHref: string | null;
+  /** Present on episode entries that are only distributed via the arc's batch torrent. */
+  batchHref: string | null;
+  sizeLabel: string | null;
+  partTitle: string | null;
+  scope: OnePaceDownloadScope | null;
+  supersededCount: number;
+  supersededRange: string;
+}
+
 export interface OnePaceEpisode {
   /** Episode / part number within the arc (usually 1, 2, 3...; occasionally 0 or 1.5). */
   part: number;
   title: string;
+  downloads?: OnePaceDownload[];
 }
 
 export interface OnePaceArc {
   slug: string;
   title: string;
   special: boolean;
+  unfinished?: boolean;
+  downloads?: OnePaceDownload[];
   episodes: OnePaceEpisode[];
 }
 
@@ -86,9 +114,60 @@ function sliceJsonArray(text: string, startIndex: number): string | null {
   return null;
 }
 
+/** Next.js RSC encodes `undefined` values as the literal string `"$undefined"`. */
+function rscString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed !== "$undefined" ? trimmed : null;
+}
+
+function parseDownloads(raw: unknown): OnePaceDownload[] {
+  if (!Array.isArray(raw)) return [];
+  const out: OnePaceDownload[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const d = item as Record<string, unknown>;
+    const id = (rscString(d.id) ?? "").toLowerCase();
+    const magnetHref = rscString(d.magnetHref);
+    const torrentHref = rscString(d.torrentHref);
+    const batchHref = rscString(d.batchHref);
+    if (!magnetHref && !torrentHref && !batchHref) continue;
+
+    let scope: OnePaceDownloadScope | null = null;
+    if (d.scope && typeof d.scope === "object") {
+      const s = d.scope as Record<string, unknown>;
+      if (typeof s.complete === "boolean" && typeof s.count === "number") {
+        scope = {
+          complete: s.complete,
+          count: s.count,
+          range: rscString(s.range) ?? "",
+        };
+      }
+    }
+
+    out.push({
+      id,
+      resolution: typeof d.resolution === "number" && Number.isFinite(d.resolution) ? d.resolution : null,
+      cut: rscString(d.cut),
+      magnetHref,
+      torrentHref,
+      nyaaHref: rscString(d.nyaaHref),
+      batchHref,
+      sizeLabel: rscString(d.sizeLabel),
+      partTitle: rscString(d.partTitle),
+      scope,
+      supersededCount:
+        typeof d.supersededCount === "number" && Number.isFinite(d.supersededCount) ? d.supersededCount : 0,
+      supersededRange: rscString(d.supersededRange) ?? "",
+    });
+  }
+  return out;
+}
+
 /**
- * Parse One Pace arcs and episode titles from the `https://onepace.net/en/watch` HTML.
- * Throws if the expected `segments` array cannot be found or parsed.
+ * Parse One Pace arcs, episode titles, and torrent download metadata from the
+ * `https://onepace.net/en/watch` HTML. Throws if the expected `segments` array
+ * cannot be found or parsed.
  */
 export function parseOnePaceWatchHtml(html: string, sourceUrl = ONE_PACE_WATCH_URL): OnePaceCatalog {
   const stream = extractRscStream(html);
@@ -123,13 +202,21 @@ export function parseOnePaceWatchHtml(html: string, sourceUrl = ONE_PACE_WATCH_U
       if (typeof part.part !== "number" || !Number.isFinite(part.part)) continue;
       const epTitle = typeof part.title === "string" ? part.title.trim() : "";
       if (!epTitle) continue;
-      episodes.push({ part: part.part, title: epTitle });
+      const epDownloads = parseDownloads(part.downloads);
+      episodes.push({
+        part: part.part,
+        title: epTitle,
+        ...(epDownloads.length > 0 ? { downloads: epDownloads } : {}),
+      });
     }
 
+    const arcDownloads = parseDownloads(seg.downloads);
     arcs.push({
       slug,
       title,
       special: seg.special === true,
+      ...(seg.unfinished === true ? { unfinished: true } : {}),
+      ...(arcDownloads.length > 0 ? { downloads: arcDownloads } : {}),
       episodes,
     });
   }
@@ -139,6 +226,22 @@ export function parseOnePaceWatchHtml(html: string, sourceUrl = ONE_PACE_WATCH_U
   }
 
   return { sourceUrl, arcs };
+}
+
+/**
+ * Strip download links before embedding the catalog in `inventory.json` so Claude's
+ * maintenance prompt only carries arc/episode titles.
+ */
+export function stripOnePaceDownloads(catalog: OnePaceCatalog): OnePaceCatalog {
+  return {
+    sourceUrl: catalog.sourceUrl,
+    arcs: catalog.arcs.map((arc) => ({
+      slug: arc.slug,
+      title: arc.title,
+      special: arc.special,
+      episodes: arc.episodes.map((ep) => ({ part: ep.part, title: ep.title })),
+    })),
+  };
 }
 
 /** Fetch and parse the One Pace catalog from `onepace.net/en/watch`. */
@@ -191,4 +294,86 @@ export function findOnePaceEpisodeTitle(
   const arc = findOnePaceArc(catalog, arcName);
   if (!arc) return null;
   return arc.episodes.find((e) => e.part === partNumber)?.title ?? null;
+}
+
+export interface SelectedArcTorrent {
+  /** 40-char lowercase infohash (used to deduplicate against qBittorrent). */
+  hash: string;
+  magnetHref: string;
+  torrentUrl: string | null;
+  label: string;
+  kind: "batch" | "episode";
+  resolution: number | null;
+  sizeLabel: string | null;
+  supersededRange: string;
+}
+
+function preferStandardCut(downloads: OnePaceDownload[]): OnePaceDownload[] {
+  const standard = downloads.filter((d) => d.cut === null);
+  return standard.length > 0 ? standard : downloads;
+}
+
+/**
+ * Pick the torrents needed to download a One Pace arc.
+ *
+ * One Pace mixes three layouts across arcs:
+ *   1. Complete arc batch (e.g. Marineford, Thriller Bark) -> 1 arc-level torrent.
+ *   2. Individual episode torrents (e.g. Post-War, Egghead) -> N part-level torrents.
+ *   3. Partial or partially-superseded batch + individual episode redos/continuations
+ *      (e.g. Fishman Island, Wano) -> the batch plus the individual part torrents.
+ *
+ * Alternate cuts (`extended`, `alternate_g8`) are skipped when a standard cut exists,
+ * and entries are deduplicated by infohash because single-episode arcs list the same
+ * torrent on both the arc and its sole part.
+ */
+export function selectArcTorrents(
+  arc: OnePaceArc,
+  origin = "https://onepace.net",
+): SelectedArcTorrent[] {
+  const seen = new Set<string>();
+  const out: SelectedArcTorrent[] = [];
+  const base = origin.replace(/\/+$/, "");
+
+  const push = (d: OnePaceDownload, kind: "batch" | "episode", label: string) => {
+    if (!d.magnetHref) return;
+    const hash = d.id || extractInfohashFromMagnet(d.magnetHref);
+    if (!hash || seen.has(hash)) return;
+    seen.add(hash);
+    out.push({
+      hash,
+      magnetHref: d.magnetHref,
+      torrentUrl: d.torrentHref ? `${base}${d.torrentHref.startsWith("/") ? "" : "/"}${d.torrentHref}` : null,
+      label,
+      kind,
+      resolution: d.resolution,
+      sizeLabel: d.sizeLabel,
+      supersededRange: d.supersededRange,
+    });
+  };
+
+  for (const d of preferStandardCut(arc.downloads ?? [])) {
+    const suffix = d.partTitle
+      ? ` ${d.partTitle}`
+      : d.scope && !d.scope.complete && d.scope.range
+        ? ` (${d.scope.range})`
+        : " (batch)";
+    push(d, "batch", `${arc.title}${suffix}`);
+  }
+
+  for (const ep of arc.episodes) {
+    for (const d of preferStandardCut(ep.downloads ?? [])) {
+      // Skip batchHref-only pointers; the arc-level batch above already covers them.
+      if (!d.magnetHref) continue;
+      const partStr = Number.isInteger(ep.part) ? String(ep.part).padStart(2, "0") : String(ep.part);
+      push(d, "episode", `${arc.title} ${partStr} - ${ep.title}`);
+    }
+  }
+
+  return out;
+}
+
+/** Extract a 40-char hex btih infohash from a magnet URI if `id` was missing. */
+export function extractInfohashFromMagnet(magnetHref: string): string {
+  const m = /xt=urn:btih:([a-f0-9]{40})/i.exec(magnetHref);
+  return m ? m[1]!.toLowerCase() : "";
 }

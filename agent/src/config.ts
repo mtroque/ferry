@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { parseToken } from "@ferry/shared";
 import { defaultStateDir } from "./paths.js";
+import type { QBittorrentConfig } from "./qbittorrent.js";
 
 export interface AgentConfig {
   /** Library roots. The first is the default target for new shows. */
@@ -53,6 +54,8 @@ export interface AgentConfig {
     /** Minutes between automatic re-scans in `ferry-agent daemon`. 0 disables them. */
     rescanMinutes: number;
   };
+  /** Optional qBittorrent Web UI settings used by `ferry-agent onepace next`. */
+  qbittorrent: QBittorrentConfig;
 }
 
 export const VIDEO_EXTENSIONS = [".mkv", ".mp4", ".m4v", ".avi", ".webm", ".ts", ".mov"];
@@ -123,6 +126,10 @@ export function parseAgentConfig(raw: unknown, source: string): AgentConfig {
 
   const serve = (typeof o.serve === "object" && o.serve !== null ? o.serve : {}) as Record<string, unknown>;
   const daemon = (typeof o.daemon === "object" && o.daemon !== null ? o.daemon : {}) as Record<string, unknown>;
+  const qbit = (typeof o.qbittorrent === "object" && o.qbittorrent !== null ? o.qbittorrent : {}) as Record<
+    string,
+    unknown
+  >;
 
   return {
     libraryRoots,
@@ -150,6 +157,17 @@ export function parseAgentConfig(raw: unknown, source: string): AgentConfig {
         typeof daemon.rescanMinutes === "number" && Number.isInteger(daemon.rescanMinutes) && daemon.rescanMinutes >= 0
           ? daemon.rescanMinutes
           : 180,
+    },
+    qbittorrent: {
+      url:
+        typeof qbit.url === "string" && qbit.url.trim().length > 0
+          ? qbit.url.trim().replace(/\/+$/, "")
+          : "http://127.0.0.1:8080",
+      username: typeof qbit.username === "string" ? qbit.username : "",
+      password: typeof qbit.password === "string" ? qbit.password : "",
+      category:
+        typeof qbit.category === "string" && qbit.category.trim().length > 0 ? qbit.category.trim() : "one-pace",
+      savePath: typeof qbit.savePath === "string" && qbit.savePath.trim().length > 0 ? expandHome(qbit.savePath.trim()) : "",
     },
   };
 }

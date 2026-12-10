@@ -299,6 +299,15 @@ and artwork is ever written into the media tree. This is what makes log pruning 
 happens against a validated plan. A scan that fixed names would be a second,
 unvalidated code path into the library.
 
+**`onepace next` advances past the highest arc rather than backfilling.** Because
+`cleanup` deletes fully watched season folders from disk, treating every missing earlier
+arc as "un-downloaded" would re-queue watched seasons. `onepace next` instead finds the
+highest-indexed mainline arc present on disk, in qBittorrent, or (best-effort) in the
+server catalog, and queues only the immediately following arc via qBittorrent's Web UI
+API. Downloads are deduplicated by 40-char infohash, standard cuts are preferred over
+alternate cuts (`extended`, `alternate_g8`), and download URLs are stripped before
+embedding the catalog in `inventory.json` so `maintain` prompts stay small.
+
 **Moves are `rename(2)` with a copy+fsync+unlink fallback.** Downloads and library are
 often on different filesystems. The fallback verifies the copy's episode ID before
 unlinking the source.

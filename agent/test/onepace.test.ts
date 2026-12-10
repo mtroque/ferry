@@ -5,6 +5,8 @@ import {
   findOnePaceEpisodeTitle,
   isOnePaceShow,
   parseOnePaceWatchHtml,
+  selectArcTorrents,
+  stripOnePaceDownloads,
 } from "../src/maintain/onepace.js";
 
 function makeWatchHtml(segments: unknown): string {
@@ -124,5 +126,145 @@ describe("fetchOnePaceCatalog & lookups", () => {
     expect(isOnePaceShow("One Pace")).toBe(true);
     expect(isOnePaceShow("one pace")).toBe(true);
     expect(isOnePaceShow("Silo (2023)")).toBe(false);
+  });
+});
+
+describe("One Pace torrent downloads parsing & selection", () => {
+  const HASH_BATCH = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const HASH_EXT = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const HASH_EP1 = "cccccccccccccccccccccccccccccccccccccccc";
+  const HASH_EP2 = "dddddddddddddddddddddddddddddddddddddddd";
+
+  test("parses arc-level and episode-level downloads and strips $undefined sentinels", () => {
+    const html = makeWatchHtml([
+      {
+        slug: "loguetown",
+        title: "Loguetown",
+        special: false,
+        unfinished: false,
+        downloads: [
+          {
+            id: HASH_BATCH.toUpperCase(),
+            resolution: 1080,
+            cut: "$undefined",
+            magnetHref: `magnet:?xt=urn:btih:${HASH_BATCH}&dn=Loguetown`,
+            torrentHref: `/torrents/${HASH_BATCH}.torrent`,
+            nyaaHref: "https://nyaa.si/view/1",
+            batchHref: "$undefined",
+            sizeLabel: "2.0 GiB",
+            partTitle: "$undefined",
+            scope: { complete: true, count: 4, range: "" },
+            supersededCount: 0,
+            supersededRange: "",
+          },
+          {
+            id: HASH_EXT,
+            resolution: 1080,
+            cut: "extended",
+            magnetHref: `magnet:?xt=urn:btih:${HASH_EXT}&dn=Loguetown+Extended`,
+            torrentHref: `/torrents/${HASH_EXT}.torrent`,
+            nyaaHref: "https://nyaa.si/view/2",
+            batchHref: "$undefined",
+            sizeLabel: "2.4 GiB",
+            partTitle: "$undefined",
+            scope: { complete: true, count: 4, range: "" },
+            supersededCount: 0,
+            supersededRange: "",
+          },
+        ],
+        parts: [
+          {
+            part: 1,
+            title: "The Town of the Beginning and the End",
+            downloads: [{ id: "", batchHref: "#loguetown", magnetHref: "$undefined", torrentHref: "$undefined" }],
+          },
+        ],
+      },
+    ]);
+
+    const catalog = parseOnePaceWatchHtml(html);
+    const arc = catalog.arcs[0]!;
+    expect(arc.downloads).toHaveLength(2);
+    expect(arc.downloads![0]!.id).toBe(HASH_BATCH);
+    expect(arc.downloads![0]!.cut).toBeNull();
+    expect(arc.downloads![1]!.cut).toBe("extended");
+
+    // Standard cut is preferred over extended cut, and batchHref-only part entries are skipped.
+    const selected = selectArcTorrents(arc);
+    expect(selected).toHaveLength(1);
+    expect(selected[0]!.hash).toBe(HASH_BATCH);
+    expect(selected[0]!.torrentUrl).toBe(`https://onepace.net/torrents/${HASH_BATCH}.torrent`);
+
+    // stripOnePaceDownloads removes download arrays for inventory.json.
+    const stripped = stripOnePaceDownloads(catalog);
+    expect(stripped.arcs[0]!.downloads).toBeUndefined();
+    expect(stripped.arcs[0]!.episodes[0]!.downloads).toBeUndefined();
+  });
+
+  test("selectArcTorrents combines partial batch + individual episode torrents and deduplicates by hash", () => {
+    const html = makeWatchHtml([
+      {
+        slug: "wano",
+        title: "Wano",
+        special: false,
+        unfinished: true,
+        downloads: [
+          {
+            id: HASH_BATCH,
+            resolution: 1080,
+            cut: "$undefined",
+            magnetHref: `magnet:?xt=urn:btih:${HASH_BATCH}&dn=Wano+Act+1`,
+            torrentHref: `/torrents/${HASH_BATCH}.torrent`,
+            partTitle: "Act 1",
+            scope: { complete: false, count: 12, range: "01-12" },
+            supersededCount: 4,
+            supersededRange: "01-04",
+            sizeLabel: "8.7 GiB",
+          },
+        ],
+        parts: [
+          {
+            part: 1,
+            title: "Wano 01",
+            downloads: [
+              {
+                id: HASH_EP1,
+                resolution: 1080,
+                cut: "$undefined",
+                magnetHref: `magnet:?xt=urn:btih:${HASH_EP1}&dn=Wano+01`,
+                sizeLabel: "867 MiB",
+              },
+            ],
+          },
+          {
+            part: 13,
+            title: "Wano 13",
+            downloads: [
+              {
+                id: HASH_EP2,
+                resolution: 1080,
+                cut: "$undefined",
+                magnetHref: `magnet:?xt=urn:btih:${HASH_EP2}&dn=Wano+13`,
+                sizeLabel: "1.1 GiB",
+              },
+              // Duplicate hash should be ignored.
+              {
+                id: HASH_EP2,
+                resolution: 1080,
+                cut: "$undefined",
+                magnetHref: `magnet:?xt=urn:btih:${HASH_EP2}&dn=Wano+13`,
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+
+    const catalog = parseOnePaceWatchHtml(html);
+    const selected = selectArcTorrents(catalog.arcs[0]!);
+    expect(selected.map((t) => t.hash)).toEqual([HASH_BATCH, HASH_EP1, HASH_EP2]);
+    expect(selected[0]!.supersededRange).toBe("01-04");
+    expect(selected[0]!.label).toBe("Wano Act 1");
+    expect(selected[1]!.label).toBe("Wano 01 - Wano 01");
   });
 });

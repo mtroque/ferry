@@ -46,5 +46,14 @@
   "_daemon": "`ferry-agent daemon` runs serve plus a re-scan every rescanMinutes. 0 disables re-scans.",
   "daemon": { "rescanMinutes": 180 },
 
+  "_qbittorrent": "Optional qBittorrent Web UI settings for `ferry-agent onepace next`. Leave username/password empty if localhost auth bypass is enabled.",
+  "qbittorrent": {
+    "url": "http://127.0.0.1:8080",
+    "username": "",
+    "password": "",
+    "category": "one-pace",
+    "savePath": ""
+  },
+
   "keepRuns": 30
 }

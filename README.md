@@ -90,6 +90,23 @@ Transfers run in a foreground service with a progress notification, resume clean
 HTTP Range requests, and verify every completed file against its content-derived episode
 ID.
 
+## One Pace support
+
+ferry includes built-in conveniences tailored for watching [One Pace](https://onepace.net)
+arc by arc (while still working with any standard TV/anime library):
+
+* **Arc-named seasons (`local` mode).** Seasons are organized as `Season NN - <Arc>`
+  (e.g. `Season 24 - Impel Down`) with generated poster/thumb artwork, without needing a
+  TMDB entry.
+* **Official episode titles during `maintain`.** Older 720p One Pace batch releases carry
+  no embedded title metadata; `ferry-agent maintain` automatically fetches official
+  episode titles from `https://onepace.net/en/watch` and embeds them in the inventory so
+  episodes are named and indexed cleanly.
+* **Queue the next arc in qBittorrent.** `ferry-agent onepace next` checks the latest
+  mainline arc already on disk, in qBittorrent, or previously watched in the server
+  catalog, and queues the next arc's torrent(s) via qBittorrent's Web UI API
+  (`--dry-run` to preview, `--arc <name>` to pick a specific arc or special).
+
 ## Docs
 
 | | |
@@ -196,6 +213,7 @@ ferry-agent serve                             local-network video file server (R
 ferry-agent daemon [--rescan-minutes n]       serve + periodic re-scan
 ferry-agent maintain --show <name> [--rules]  optional Claude Code organization pipeline
 ferry-agent cleanup [--dry-run] [--show]      delete fully watched seasons
+ferry-agent onepace next [--dry-run] [--arc]  queue the next One Pace arc in qBittorrent
 ferry-agent undo <run-id>                     reverse one maintenance run
 ferry-agent runs [--prune]                    list / prune run logs
 ferry-agent status                            config, reachability, index summary

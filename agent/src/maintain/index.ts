@@ -26,7 +26,7 @@ import { seasonKey, syncArtwork } from "../artwork-sync.js";
 import { requestPlan } from "./claude.js";
 import { executePlan, type ExecuteResult, type TmdbEpisodeMetadata } from "./execute.js";
 import { buildInventory, locateShow, writeInventory } from "./inventory.js";
-import { fetchOnePaceCatalog, isOnePaceShow, type OnePaceCatalog } from "./onepace.js";
+import { fetchOnePaceCatalog, isOnePaceShow, stripOnePaceDownloads, type OnePaceCatalog } from "./onepace.js";
 import { TmdbClient, buildTmdbContext, type TmdbContext } from "./tmdb.js";
 
 export interface MaintainOptions {
@@ -101,7 +101,7 @@ export async function maintain(options: MaintainOptions): Promise<MaintainResult
     mode,
     extractFrames: options.extractFrames ?? false,
     ...(tmdbContext ? { tmdbContext } : {}),
-    ...(onePaceCatalog ? { onePaceCatalog } : {}),
+    ...(onePaceCatalog ? { onePaceCatalog: stripOnePaceDownloads(onePaceCatalog) } : {}),
   });
   await writeInventory(run, inventory);
 

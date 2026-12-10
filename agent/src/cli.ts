@@ -24,6 +24,7 @@ import { maintain, pruneRuns } from "./maintain/index.js";
 import { loadIndex } from "./library.js";
 import { RUN_ID_PATTERN, formatRunId, statePaths } from "./paths.js";
 import { daemon } from "./daemon.js";
+import { queueNextOnePaceArc } from "./onepace-next.js";
 import { clientFor, scan } from "./scan.js";
 import { serve, AGENT_VERSION } from "./serve.js";
 import { undoRun } from "./undo.js";
@@ -36,6 +37,8 @@ const USAGE = `ferry-agent ${AGENT_VERSION}
   ferry-agent maintain --show <name> [--downloads <dir>] [--rules <text>]
                        [--mode local|tmdb] [--no-register]
   ferry-agent cleanup [--show <name>] [--dry-run]
+  ferry-agent onepace next [--dry-run] [--arc <name>] [--category <name>]
+                           [--save-path <dir>] [--offline]
   ferry-agent undo <run-id>
   ferry-agent runs [--prune]
   ferry-agent status
@@ -179,6 +182,57 @@ async function main(argv: string[]): Promise<number> {
         console.error(`cleanup deleted nothing: ${(e as Error).message}`);
         return 1;
       }
+    }
+
+    case "onepace": {
+      const sub = args.positional[0] ?? "";
+      if (sub !== "next") {
+        console.error(`unknown onepace subcommand "${sub}". Expected: ferry-agent onepace next`);
+        return 1;
+      }
+      const report = await queueNextOnePaceArc({
+        config,
+        log,
+        dryRun: args.flags.has("dry-run"),
+        offline: args.flags.has("offline"),
+        ...(str(args.flags, "arc") ? { arc: str(args.flags, "arc")! } : {}),
+        ...(str(args.flags, "category") ? { category: str(args.flags, "category")! } : {}),
+        ...(str(args.flags, "save-path") ? { savePath: str(args.flags, "save-path")! } : {}),
+      });
+
+      if (report.status === "up-to-date") {
+        console.log(
+          `\nonepace next: already up to date` +
+            (report.latest ? ` (latest: #${report.latest.index + 1} ${report.latest.arc.title})` : ""),
+        );
+        return 0;
+      }
+
+      const target = report.target!;
+      const seasonTag = target.seasonNumber ? `Season ${String(target.seasonNumber).padStart(2, "0")} - ` : "";
+      const header =
+        report.status === "dry-run"
+          ? `would queue ${report.queued.length} torrent(s) for ${seasonTag}${target.arc.title}`
+          : report.status === "already-queued"
+            ? `${seasonTag}${target.arc.title} is already in qBittorrent`
+            : `queued ${report.queued.length} torrent(s) for ${seasonTag}${target.arc.title}`;
+
+      console.log(`\nonepace next: ${header}`);
+      if (report.latest) {
+        console.log(
+          `  latest detected: #${report.latest.index + 1} ${report.latest.arc.title} (${report.latest.source})`,
+        );
+      }
+      for (const t of report.queued) {
+        const meta = [t.resolution ? `${t.resolution}p` : null, t.sizeLabel, t.supersededRange ? `superseded ${t.supersededRange}` : null]
+          .filter(Boolean)
+          .join(", ");
+        console.log(`  + ${t.label}${meta ? ` (${meta})` : ""}`);
+      }
+      if (report.alreadyQueued.length > 0) {
+        console.log(`  (${report.alreadyQueued.length} torrent(s) already in qBittorrent, skipped)`);
+      }
+      return 0;
     }
 
     case "undo": {
