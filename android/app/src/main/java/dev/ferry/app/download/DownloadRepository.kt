@@ -192,6 +192,25 @@ class DownloadRepository(
     }
 
     /**
+     * Re-queue all failed downloads (clearing their error) so the next download pass
+     * retries them. Called on explicit pull-to-refresh.
+     */
+    suspend fun retryFailed(): Int {
+        val failed = downloads.byState(DownloadState.FAILED)
+        val now = System.currentTimeMillis()
+        for (row in failed) {
+            downloads.upsert(
+                row.copy(
+                    state = DownloadState.QUEUED,
+                    error = null,
+                    updatedAt = now,
+                ),
+            )
+        }
+        return failed.size
+    }
+
+    /**
      * Download or resume one episode. Returns true on success.
      *
      * Resuming asks for `bytes=<have>-`; the agent answers 206 and the bytes are

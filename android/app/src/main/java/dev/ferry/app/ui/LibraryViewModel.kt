@@ -139,7 +139,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         val activeUi = currentDl?.let { dl ->
             val ep = episodeById[dl.episodeId]
             val label = if (ep != null) {
-                "${ep.show} · E${ep.episode.toString().padStart(2, '0')}"
+                val seasonCode = ep.season.toString().padStart(2, '0')
+                val epCode = ep.episode.toString().padStart(2, '0')
+                "${ep.show} · S${seasonCode}E${epCode}"
             } else {
                 "Episode"
             }
@@ -216,13 +218,17 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Sync, recompute the download window, probe the media host on the local network,
      * and kick off background downloads automatically if the PC is reachable.
+     *
+     * When [retryFailed] is true (explicit pull-to-refresh), any failed downloads are
+     * also re-queued and retried.
      */
-    fun refresh() {
+    fun refresh(retryFailed: Boolean = false) {
         viewModelScope.launch {
             busy.value = true
             val flushed = container.sync.flush()
             val settings = container.settings.current()
 
+            val retried = if (retryFailed) container.downloads.retryFailed() else 0
             val status = container.downloads.refreshWindow()
             window.value = WindowUiState(
                 targetSize = status.target.size,
@@ -239,7 +245,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             }
             pcOnline.value = reachable
 
-            if (reachable && settings.autoDownload && status.plan.fetch.isNotEmpty()) {
+            if (reachable && status.plan.fetch.isNotEmpty() && (settings.autoDownload || retried > 0)) {
                 DownloadService.start(getApplication())
             }
 
@@ -254,7 +260,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun syncNow() = refresh()
+    fun syncNow() = refresh(retryFailed = true)
 
     fun toggleWatched(row: EpisodeRow) {
         viewModelScope.launch {

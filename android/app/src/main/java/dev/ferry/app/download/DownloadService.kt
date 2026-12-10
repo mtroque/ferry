@@ -41,6 +41,9 @@ class DownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var work: Job? = null
     @Volatile private var stopping = false
+    // If a pull-to-refresh arrives while a pass is already running (e.g. retrying an
+    // earlier failed episode), run one follow-up pass before stopping instead of dropping it.
+    @Volatile private var rerunRequested = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -52,6 +55,7 @@ class DownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopping = true
+            rerunRequested = false
             stopSelf()
             return START_NOT_STICKY
         }
@@ -59,7 +63,10 @@ class DownloadService : Service() {
         // Must be posted before anything slow happens, or the system kills us.
         startForegroundWith(notification(getString(R.string.download_checking), null))
 
-        if (work?.isActive == true) return START_NOT_STICKY
+        if (work?.isActive == true) {
+            rerunRequested = true
+            return START_NOT_STICKY
+        }
 
         work = scope.launch {
             val container = applicationContext.ferry
@@ -70,35 +77,44 @@ class DownloadService : Service() {
                     return@launch
                 }
 
-                val status = container.downloads.refreshWindow()
-                if (status.plan.fetch.isEmpty()) {
-                    notify(
-                        if (status.fitsEverything) getString(R.string.download_up_to_date)
-                        else getString(R.string.download_no_room),
-                        null,
-                    )
-                    return@launch
-                }
+                var ranAny = false
+                do {
+                    rerunRequested = false
+                    val status = container.downloads.refreshWindow()
+                    if (status.plan.fetch.isEmpty()) {
+                        if (!ranAny) {
+                            notify(
+                                if (status.fitsEverything) getString(R.string.download_up_to_date)
+                                else getString(R.string.download_no_room),
+                                null,
+                            )
+                            return@launch
+                        }
+                        break
+                    }
 
-                container.downloads.fillWindow(
-                    onProgress = { progress ->
-                        val percent =
-                            if (progress.totalBytes > 0) {
-                                (progress.bytesDownloaded * 100 / progress.totalBytes).toInt()
-                            } else 0
-                        notify(
-                            getString(
-                                R.string.download_progress_title,
-                                progress.indexInRun + 1,
-                                progress.totalInRun,
-                            ),
-                            "${progress.episode.show} S${progress.episode.season}" +
-                                "E${progress.episode.episode} - $percent%",
-                            percent,
-                        )
-                    },
-                    shouldStop = { stopping },
-                )
+                    ranAny = true
+                    container.downloads.fillWindow(
+                        onProgress = { progress ->
+                            val percent =
+                                if (progress.totalBytes > 0) {
+                                    (progress.bytesDownloaded * 100 / progress.totalBytes).toInt()
+                                } else 0
+                            val seasonCode = progress.episode.season.toString().padStart(2, '0')
+                            val epCode = progress.episode.episode.toString().padStart(2, '0')
+                            notify(
+                                getString(
+                                    R.string.download_progress_title,
+                                    progress.indexInRun + 1,
+                                    progress.totalInRun,
+                                ),
+                                "${progress.episode.show} · S${seasonCode}E${epCode} · $percent%",
+                                percent,
+                            )
+                        },
+                        shouldStop = { stopping },
+                    )
+                } while (!stopping && rerunRequested)
 
                 // A shortfall is a notice, not a failure: as much as fitted was fetched.
                 val after = container.downloads.refreshWindow()

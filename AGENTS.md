@@ -45,7 +45,7 @@ Release signing uses the local gitignored `android/keystore.properties`.
 
 ### Android release APK versioning & Google Drive sync
 When finishing user-facing Android changes (or whenever asked to build/release an APK):
-1. **Version bump:** Increment the **patch** (last) digit of `versionName` (e.g. `1.2.0` -> `1.2.1`) and increment `versionCode` by 1 in `android/app/build.gradle.kts`, unless the user specifies a minor or major bump. Keep `version` in `package.json`, `packages/shared/package.json`, `server/package.json`, and `agent/package.json` aligned when doing a coordinated release.
+1. **Version bump:** Choose the SemVer bump in `versionName` based on the scope of changes (unless the user specifies a version): **patch** (`x.y.Z`) for bugfixes and small polish, **minor** (`x.Y.0`) for notable new features or UI/workflow additions, **major** (`X.0.0`) for breaking or major architectural changes. Always increment `versionCode` by 1 in `android/app/build.gradle.kts`. Keep `version` in `package.json`, `packages/shared/package.json`, `server/package.json`, and `agent/package.json` aligned when doing a coordinated release.
 2. **Build** the signed release APK:
    ```bash
    cd android && ./gradlew assembleRelease
