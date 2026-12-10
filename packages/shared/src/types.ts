@@ -104,11 +104,23 @@ export interface UnwatchedEvent {
 export type SyncEvent = ProgressEvent | WatchedEvent | UnwatchedEvent;
 export type SyncEventType = SyncEvent["type"];
 
+export interface PlaybackPreferences {
+  speed: number;
+  audioLang: string | null;
+  subtitleLang: string | null;
+  subtitlesEnabled: boolean | null;
+  updatedAt: number;
+}
+
 export interface SyncRequest {
   deviceId: string;
   /** Opaque. "0" means "send me everything". */
   cursor: string;
   events: SyncEvent[];
+  /** Legacy global playback preferences (LWW by updatedAt). */
+  preferences?: PlaybackPreferences;
+  /** Per-series cross-device playback preferences (LWW by updatedAt per show). */
+  showPreferences?: Record<string, PlaybackPreferences>;
 }
 
 export type SyncChange =
@@ -128,6 +140,10 @@ export interface SyncResponse {
    * The cursor was already "the last seq you saw", so paging needed no new concept.
    */
   hasMore: boolean;
+  /** Latest merged global playback preferences, if any. */
+  preferences?: PlaybackPreferences;
+  /** Latest merged per-series playback preferences across devices. */
+  showPreferences?: Record<string, PlaybackPreferences>;
 }
 
 export interface HealthResponse {

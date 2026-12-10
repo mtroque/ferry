@@ -21,25 +21,32 @@ const unwatched = (at: number): SyncEvent => ({ type: "unwatched", episodeId: ID
 const fresh = () => initialState(ID);
 const fold = (...events: SyncEvent[]): EpisodeState => applyEvents(fresh(), events);
 
-describe("progress: last-write-wins by `at`", () => {
-  test("a newer event wins", () => {
+describe("progress: furthest position wins", () => {
+  test("a further position wins", () => {
     const s = fold(progress(1000, 100_000, 10), progress(2000, 100_000, 20));
     expect(s.positionMs).toBe(2000);
     expect(s.at).toBe(20);
   });
 
-  test("an older event arriving late cannot rewind the position", () => {
-    const s = fold(progress(50_000, 100_000, 200), progress(1000, 100_000, 100));
+  test("an earlier position cannot rewind progress even with a newer timestamp", () => {
+    // Tablet locked at 05:00, phone watches to 18:00, tablet later unlocks and syncs 05:00.
+    const s = fold(progress(50_000, 100_000, 200), progress(1000, 100_000, 500));
     expect(s.positionMs).toBe(50_000);
     expect(s.at).toBe(200);
+  });
+
+  test("a further position arriving with an older timestamp still wins", () => {
+    // Tablet synced 05:00 while phone was offline at 18:00; phone catches up later.
+    const s = fold(progress(1000, 100_000, 500), progress(50_000, 100_000, 200));
+    expect(s.positionMs).toBe(50_000);
+    expect(s.at).toBe(500);
   });
 
   test("a duplicate event changes nothing and reports no change", () => {
     const once = fold(progress(1000, 100_000, 10));
     expect(applyEvent(once, progress(1000, 100_000, 10))).toBeNull();
-    // Even a *different* position at the same `at` is ignored, so a retried batch
-    // cannot flap the stored value.
-    expect(applyEvent(once, progress(9999, 100_000, 10))).toBeNull();
+    // An earlier or equal position at any timestamp is a no-op.
+    expect(applyEvent(once, progress(500, 100_000, 20))).toBeNull();
   });
 
   test("replaying a whole batch out of order converges on the same state", () => {
@@ -80,15 +87,15 @@ describe("progress implies watched at the threshold", () => {
     expect(fold(progress(0, 0, 10)).watched).toBe(false);
   });
 
-  test("an ignored (older) progress event does not mark watched either", () => {
+  test("a further progress event arriving late still marks watched", () => {
     const s = fold(progress(1000, 100_000, 200), progress(99_000, 100_000, 100));
-    expect(s.watched).toBe(false);
-    expect(s.positionMs).toBe(1000);
+    expect(s.watched).toBe(true);
+    expect(s.positionMs).toBe(99_000);
   });
 
-  test("scrubbing back after finishing leaves it watched", () => {
+  test("an earlier progress event after finishing leaves both position and watched intact", () => {
     const s = fold(progress(95_000, 100_000, 10), progress(5_000, 100_000, 20));
-    expect(s.positionMs).toBe(5_000);
+    expect(s.positionMs).toBe(95_000);
     expect(s.watched).toBe(true);
   });
 });
@@ -140,14 +147,18 @@ describe("watched is sticky", () => {
     expect(s.watched).toBe(true);
   });
 
-  test("a stale progress event past the threshold does not re-watch after a reset", () => {
+  test("a stale progress event past the threshold does not re-watch or restore position after a reset", () => {
     // Queued at 15, flushed after I had already reset the episode at 20.
     const s = fold(watched(10), unwatched(20), progress(95_000, 100_000, 15));
     expect(s.watched).toBe(false);
     expect(s.watchedAt).toBe(20);
-    // Progress ordering is tracked separately from watched ordering, so the position
-    // still moves: it is newer than any progress event we had (there were none).
-    expect(s.positionMs).toBe(95_000);
+    expect(s.positionMs).toBe(0);
+  });
+
+  test("explicit unwatched resets position so a rewatch can progress from zero", () => {
+    const s = fold(progress(95_000, 100_000, 10), unwatched(20), progress(12_000, 100_000, 30));
+    expect(s.watched).toBe(false);
+    expect(s.positionMs).toBe(12_000);
   });
 });
 

@@ -25,6 +25,7 @@ import {
   type Device,
   type DeviceRole,
   type EpisodeState,
+  type PlaybackPreferences,
   type SyncChange,
   type SyncEvent,
 } from "../shared.js";
@@ -700,6 +701,132 @@ export class FerryStore {
     );
     const row = result.rows[0];
     return { count: asInt(row?.n ?? 0), bytes: asInt(row?.bytes ?? 0) };
+  }
+
+  // -------------------------------------------------------------------------
+  // Playback preferences (cross-device, LWW by updatedAt)
+  // -------------------------------------------------------------------------
+
+  async getPlaybackPreferences(): Promise<PlaybackPreferences | null> {
+    const result = await this.db.execute(
+      "SELECT value, updated_at FROM preferences WHERE key = 'playback'",
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    try {
+      const parsed = JSON.parse(asText(row.value)) as Omit<PlaybackPreferences, "updatedAt">;
+      return {
+        speed: typeof parsed.speed === "number" ? parsed.speed : 1.0,
+        audioLang: typeof parsed.audioLang === "string" ? parsed.audioLang : null,
+        subtitleLang: typeof parsed.subtitleLang === "string" ? parsed.subtitleLang : null,
+        subtitlesEnabled:
+          typeof parsed.subtitlesEnabled === "boolean" ? parsed.subtitlesEnabled : null,
+        updatedAt: asInt(row.updated_at),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async mergePlaybackPreferences(
+    incoming: PlaybackPreferences,
+  ): Promise<PlaybackPreferences> {
+    return this.db.transaction(async (tx) => {
+      const found = await tx.execute(
+        "SELECT value, updated_at FROM preferences WHERE key = 'playback'",
+      );
+      const row = found.rows[0];
+      if (row && asInt(row.updated_at) >= incoming.updatedAt) {
+        try {
+          const parsed = JSON.parse(asText(row.value)) as Omit<PlaybackPreferences, "updatedAt">;
+          return {
+            speed: typeof parsed.speed === "number" ? parsed.speed : 1.0,
+            audioLang: typeof parsed.audioLang === "string" ? parsed.audioLang : null,
+            subtitleLang: typeof parsed.subtitleLang === "string" ? parsed.subtitleLang : null,
+            subtitlesEnabled:
+              typeof parsed.subtitlesEnabled === "boolean" ? parsed.subtitlesEnabled : null,
+            updatedAt: asInt(row.updated_at),
+          };
+        } catch {
+          // fall through and overwrite corrupt row
+        }
+      }
+      const payload = JSON.stringify({
+        speed: incoming.speed,
+        audioLang: incoming.audioLang,
+        subtitleLang: incoming.subtitleLang,
+        subtitlesEnabled: incoming.subtitlesEnabled,
+      });
+      await tx.execute(
+        `INSERT INTO preferences (key, value, updated_at) VALUES ('playback', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+        [payload, incoming.updatedAt],
+      );
+      return incoming;
+    });
+  }
+
+  async getAllShowPreferences(): Promise<Record<string, PlaybackPreferences>> {
+    const result = await this.db.execute(
+      "SELECT key, value, updated_at FROM preferences WHERE key LIKE 'show:%'",
+    );
+    const out: Record<string, PlaybackPreferences> = {};
+    for (const row of result.rows) {
+      const key = asText(row.key);
+      const show = key.slice("show:".length);
+      if (!show) continue;
+      try {
+        const parsed = JSON.parse(asText(row.value)) as Omit<PlaybackPreferences, "updatedAt">;
+        out[show] = {
+          speed: typeof parsed.speed === "number" ? parsed.speed : 1.0,
+          audioLang: typeof parsed.audioLang === "string" ? parsed.audioLang : null,
+          subtitleLang: typeof parsed.subtitleLang === "string" ? parsed.subtitleLang : null,
+          subtitlesEnabled:
+            typeof parsed.subtitlesEnabled === "boolean" ? parsed.subtitlesEnabled : null,
+          updatedAt: asInt(row.updated_at),
+        };
+      } catch {
+        // Ignore corrupt row
+      }
+    }
+    return out;
+  }
+
+  async mergeShowPreferences(
+    incoming: Record<string, PlaybackPreferences>,
+  ): Promise<Record<string, PlaybackPreferences>> {
+    const entries = Object.entries(incoming);
+    if (entries.length === 0) return this.getAllShowPreferences();
+
+    await this.db.transaction(async (tx) => {
+      const existingResult = await tx.execute(
+        "SELECT key, updated_at FROM preferences WHERE key LIKE 'show:%'",
+      );
+      const existingUpdated = new Map<string, number>();
+      for (const row of existingResult.rows) {
+        existingUpdated.set(asText(row.key), asInt(row.updated_at));
+      }
+
+      for (const [show, pref] of entries) {
+        const key = `show:${show}`;
+        const priorAt = existingUpdated.get(key) ?? -1;
+        if (pref.updatedAt <= priorAt) continue;
+
+        const payload = JSON.stringify({
+          speed: pref.speed,
+          audioLang: pref.audioLang,
+          subtitleLang: pref.subtitleLang,
+          subtitlesEnabled: pref.subtitlesEnabled,
+        });
+        await tx.execute(
+          `INSERT INTO preferences (key, value, updated_at) VALUES (?, ?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+          [key, payload, pref.updatedAt],
+        );
+      }
+    });
+
+    return this.getAllShowPreferences();
   }
 
   // -------------------------------------------------------------------------

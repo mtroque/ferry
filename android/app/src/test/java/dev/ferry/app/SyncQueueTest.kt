@@ -6,6 +6,7 @@ import dev.ferry.app.data.EpisodeEntity
 import dev.ferry.app.data.FerryDatabase
 import dev.ferry.app.net.CatalogEpisodeDto
 import dev.ferry.app.net.EpisodeStateDto
+import dev.ferry.app.net.PlaybackPreferencesDto
 import dev.ferry.app.net.SyncEventDto
 import dev.ferry.app.net.SyncChangeDto
 import dev.ferry.app.net.SyncResponseDto
@@ -45,6 +46,8 @@ class SyncQueueTest {
     /** Records what was pushed and replies with whatever the test sets up. */
     private class FakeTransport : SyncTransport {
         val pushes = mutableListOf<List<SyncEventDto>>()
+        val pushedShowPrefs = mutableListOf<Map<String, PlaybackPreferencesDto>?>()
+        var responseShowPrefs: Map<String, PlaybackPreferencesDto>? = null
         var fail = false
         var cursor = "1"
 
@@ -59,9 +62,14 @@ class SyncQueueTest {
                 pageIndex = 0
             }
 
-        override suspend fun sync(cursor: String, events: List<SyncEventDto>): SyncResponseDto {
+        override suspend fun sync(
+            cursor: String,
+            events: List<SyncEventDto>,
+            showPreferences: Map<String, PlaybackPreferencesDto>?,
+        ): SyncResponseDto {
             if (fail) throw IllegalStateException("server unreachable")
             pushes += events
+            pushedShowPrefs += showPreferences
             val page = pages.getOrElse(pageIndex) { emptyList() }
             val hasMore = pageIndex < pages.size - 1
             if (hasMore) pageIndex += 1
@@ -70,6 +78,7 @@ class SyncQueueTest {
                 serverTime = 0,
                 changes = page,
                 hasMore = hasMore,
+                showPreferences = responseShowPrefs,
             )
         }
     }
@@ -197,7 +206,7 @@ class SyncQueueTest {
     }
 
     @Test
-    fun `an older state change cannot rewind the local position`() = runTest {
+    fun `an earlier position cannot rewind the local position even with a newer timestamp`() = runTest {
         clock = 10_000
         repo.recordProgress(id, 80_000, 100_000)
 
@@ -206,7 +215,24 @@ class SyncQueueTest {
                 seq = 1,
                 kind = "state",
                 episodeId = id,
-                state = EpisodeStateDto(id, positionMs = 1_000, durationMs = 100_000, at = 5_000, watched = false),
+                state = EpisodeStateDto(id, positionMs = 1_000, durationMs = 100_000, at = 20_000, watched = false),
+            ),
+        )
+        repo.flush()
+        assertEquals(80_000L, db.episodes().byId(id)!!.positionMs)
+    }
+
+    @Test
+    fun `a further remote position advances the local position even with an older timestamp`() = runTest {
+        clock = 20_000
+        repo.recordProgress(id, 10_000, 100_000)
+
+        transport.changes = listOf(
+            SyncChangeDto(
+                seq = 1,
+                kind = "state",
+                episodeId = id,
+                state = EpisodeStateDto(id, positionMs = 80_000, durationMs = 100_000, at = 10_000, watched = false),
             ),
         )
         repo.flush()

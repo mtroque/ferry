@@ -105,6 +105,17 @@ export const MIGRATIONS: Migration[] = [
        )`,
     ],
   },
+  {
+    // Cross-device playback preferences (speed, audio language, subtitles).
+    name: "0004_preferences",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS preferences (
+         key        TEXT    PRIMARY KEY,
+         value      TEXT    NOT NULL,
+         updated_at INTEGER NOT NULL
+       )`,
+    ],
+  },
 ];
 
 export const MIGRATIONS_TABLE = `CREATE TABLE IF NOT EXISTS _migrations (

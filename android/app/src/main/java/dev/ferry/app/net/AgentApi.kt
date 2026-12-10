@@ -5,35 +5,40 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import okhttp3.Response
+import java.util.concurrent.TimeUnit
 
 /**
- * The PC's file server, on the tailnet.
+ * The PC's file server, reached directly over the local network.
  *
- * Only reachable while the PC is on *and* the embedded tsnet node is up, which is why
- * every call here goes through [FerryHttp.ensureTailnet] first: the node is started on
- * demand rather than kept running, so browsing and syncing cost no battery.
- *
- * `health()` reporting null is the normal case, not an error - the PC is usually off.
+ * `health()` reporting null is the normal case, not an error — either the PC is off or
+ * the device is away from home.
  */
 class AgentApi(
     private val http: FerryHttp,
     private val settings: SettingsStore,
 ) {
+    /** Fast client for reachability checks so being away from home fails quickly. */
+    private val probeClient by lazy {
+        http.client().newBuilder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
     /**
-     * Is the PC reachable right now?
+     * Is the media host reachable on the local network right now?
      *
-     * Starts the tailnet node if needed. Returns null when the agent URL is unset, the
-     * node could not start, or the PC simply is not there - the caller treats all three
-     * the same way.
+     * Returns null when the media host URL is unset, the PC is off, or the device is
+     * not on the home network.
      */
     suspend fun health(): HealthDto? = withContext(Dispatchers.IO) {
         val url = settings.current().agentUrl
         if (url.isBlank()) return@withContext null
-        if (!http.ensureTailnet()) return@withContext null
 
         runCatching {
             val request = Request.Builder().url("$url/health").build()
-            http.client().newCall(request).execute().use { response ->
+            probeClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use null
                 FerryJson.decodeFromString<HealthDto>(response.body?.string().orEmpty())
             }
@@ -50,8 +55,7 @@ class AgentApi(
      */
     suspend fun openEpisode(episodeId: String, from: Long): Response = withContext(Dispatchers.IO) {
         val url = settings.current().agentUrl
-        require(url.isNotBlank()) { "no agent URL configured" }
-        if (!http.ensureTailnet()) throw ApiException(0, "the tailnet node is not available")
+        require(url.isNotBlank()) { "no media host URL configured" }
 
         val builder = Request.Builder().url("$url/files/$episodeId")
         if (from > 0) builder.header("Range", "bytes=$from-")

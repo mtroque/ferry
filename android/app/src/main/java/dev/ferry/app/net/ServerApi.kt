@@ -14,16 +14,18 @@ class ApiException(val status: Int, message: String) : Exception("ferry-server $
  * tested without a network or a server process.
  */
 interface SyncTransport {
-    suspend fun sync(cursor: String, events: List<SyncEventDto>): SyncResponseDto
+    suspend fun sync(
+        cursor: String,
+        events: List<SyncEventDto>,
+        showPreferences: Map<String, PlaybackPreferencesDto>? = null,
+    ): SyncResponseDto
 }
 
 /**
  * The state server, on the public internet.
  *
  * Every request carries this device's own credential, and - when Vercel Deployment
- * Protection is switched on - the bypass header too. Requests go out directly, never
- * through the tailnet, so sync and artwork keep working with tsnet stopped or logged
- * out. That is enforced by host in [FerryHttp], not by a flag here.
+ * Protection is switched on - the bypass header too.
  */
 class ServerApi(
     private val http: FerryHttp,
@@ -44,11 +46,20 @@ class ServerApi(
         return builder
     }
 
-    override suspend fun sync(cursor: String, events: List<SyncEventDto>): SyncResponseDto =
+    override suspend fun sync(
+        cursor: String,
+        events: List<SyncEventDto>,
+        showPreferences: Map<String, PlaybackPreferencesDto>?,
+    ): SyncResponseDto =
         withContext(Dispatchers.IO) {
             val deviceId = settings.current().deviceId
             val body = FerryJson.encodeToString(
-                SyncRequestDto(deviceId = deviceId, cursor = cursor, events = events),
+                SyncRequestDto(
+                    deviceId = deviceId,
+                    cursor = cursor,
+                    events = events,
+                    showPreferences = showPreferences,
+                ),
             )
             val request = authed("/sync").post(body.toRequestBody(jsonType)).build()
 

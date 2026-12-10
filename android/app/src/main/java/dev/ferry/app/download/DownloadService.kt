@@ -64,8 +64,7 @@ class DownloadService : Service() {
         work = scope.launch {
             val container = applicationContext.ferry
             try {
-                // No point starting a transfer if the PC is off - and this is what
-                // brings the tailnet node up.
+                // No point starting a transfer if the PC is off or we are away from home.
                 if (!container.agentApi.reachable()) {
                     notify(getString(R.string.download_pc_off), null)
                     return@launch
@@ -115,8 +114,6 @@ class DownloadService : Service() {
                     )
                 }
             } finally {
-                // The tailnet node is only wanted while a transfer needs it.
-                container.http.stopTailnet()
                 stopSelf()
             }
         }

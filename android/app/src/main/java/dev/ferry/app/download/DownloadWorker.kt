@@ -37,8 +37,9 @@ class DownloadCheckWorker(context: Context, params: WorkerParameters) :
         val status = container.downloads.refreshWindow()
         if (status.plan.fetch.isEmpty()) return Result.success()
 
-        // Starting the tailnet node and probing the PC is the service's job, so that
-        // the cost of being wrong is one notification rather than a wakelock here.
+        // Only wake the foreground service if the PC is actually reachable on the LAN.
+        if (!container.agentApi.reachable()) return Result.success()
+
         DownloadService.start(applicationContext)
         return Result.success()
     }
@@ -47,21 +48,20 @@ class DownloadCheckWorker(context: Context, params: WorkerParameters) :
 object DownloadScheduler {
     private const val PERIODIC = "ferry-download-check"
 
-    /**
-     * Unmetered on purpose: a season is tens of gigabytes and the PC is on the same
-     * network as the wifi I would be downloading over anyway.
-     */
-    private val constraints = Constraints.Builder()
-        .setRequiredNetworkType(NetworkType.UNMETERED)
+    private fun constraints() = Constraints.Builder()
+        .setRequiredNetworkType(NetworkType.CONNECTED)
         .setRequiresStorageNotLow(true)
         .build()
 
-    fun schedulePeriodic(context: Context) {
+    fun schedulePeriodic(
+        context: Context,
+        policy: ExistingPeriodicWorkPolicy = ExistingPeriodicWorkPolicy.KEEP,
+    ) {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
             PERIODIC,
-            ExistingPeriodicWorkPolicy.KEEP,
+            policy,
             PeriodicWorkRequestBuilder<DownloadCheckWorker>(6, TimeUnit.HOURS)
-                .setConstraints(constraints)
+                .setConstraints(constraints())
                 .build(),
         )
     }

@@ -7,9 +7,11 @@ import dev.ferry.app.data.EventEntity
 import dev.ferry.app.data.FerryDatabase
 import dev.ferry.app.data.MetaDao
 import dev.ferry.app.data.MetaEntity
+import dev.ferry.app.data.PlaybackPrefs
 import dev.ferry.app.data.SettingsStore
 import dev.ferry.app.net.CatalogEpisodeDto
 import dev.ferry.app.net.EpisodeStateDto
+import dev.ferry.app.net.PlaybackPreferencesDto
 import dev.ferry.app.net.SyncTransport
 import dev.ferry.app.net.SyncEventDto
 import dev.ferry.app.net.WATCHED_THRESHOLD
@@ -68,6 +70,7 @@ class SyncRepository(
         val existing = episodes.byId(episodeId)
         if (existing != null && existing.watched && at > (existing.watchedAt ?: -1)) {
             episodes.setWatched(episodeId, watched = false, at = at)
+            episodes.forceProgress(episodeId, positionMs = 0L, at = maxOf(existing.stateAt, at))
         }
     }
 
@@ -107,8 +110,21 @@ class SyncRepository(
         while (true) {
             val batch = events.peek(batchSize)
             val cursor = readCursor()
+            val currentSettings = settings.current()
+            val localShowPrefs = currentSettings.showPlaybackPrefs
+                .filterValues { it.updatedAt > 0L }
+                .mapValues { (_, p) ->
+                    PlaybackPreferencesDto(
+                        speed = p.speed,
+                        audioLang = p.audioLang,
+                        subtitleLang = p.subtitleLang,
+                        subtitlesEnabled = p.subtitlesEnabled,
+                        updatedAt = p.updatedAt,
+                    )
+                }
+                .takeIf { it.isNotEmpty() }
             val response = try {
-                api.sync(cursor, batch.map { it.toDto(settings.current().deviceId) })
+                api.sync(cursor, batch.map { it.toDto(currentSettings.deviceId) }, localShowPrefs)
             } catch (e: Exception) {
                 // Rows stay in the queue. The next flush retries them.
                 return null
@@ -117,6 +133,20 @@ class SyncRepository(
             // Acknowledged only after a 2xx.
             if (batch.isNotEmpty()) events.ack(batch.map { it.id })
             pushed += batch.size
+
+            response.showPreferences?.let { remote ->
+                settings.mergeShowPlaybackPrefs(
+                    remote.mapValues { (_, p) ->
+                        PlaybackPrefs(
+                            speed = p.speed,
+                            audioLang = p.audioLang,
+                            subtitleLang = p.subtitleLang,
+                            subtitlesEnabled = p.subtitlesEnabled,
+                            updatedAt = p.updatedAt,
+                        )
+                    },
+                )
+            }
 
             for (change in response.changes) {
                 when (change.kind) {
@@ -177,8 +207,14 @@ class SyncRepository(
 
     private suspend fun applyState(state: EpisodeStateDto) {
         val existing = episodes.byId(state.episodeId) ?: return
-        if (state.at > existing.stateAt) {
-            episodes.applyProgress(state.episodeId, state.positionMs, state.at)
+        val remoteReset = !state.watched &&
+            state.watchedAt != null &&
+            state.watchedAt > (existing.watchedAt ?: -1L) &&
+            state.at >= existing.stateAt
+        if (remoteReset) {
+            episodes.forceProgress(state.episodeId, state.positionMs, state.at)
+        } else if (existing.stateAt == -1L || state.positionMs > existing.positionMs) {
+            episodes.applyProgress(state.episodeId, state.positionMs, maxOf(state.at, existing.stateAt))
         }
         // The server is authoritative about watched: it has seen every device's events.
         if (state.watched != existing.watched || state.watchedAt != existing.watchedAt) {

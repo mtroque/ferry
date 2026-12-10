@@ -113,6 +113,7 @@ export interface BuildInventoryOptions {
   /** Skip frame extraction (used by tests with 1-second videos). */
   extractFrames?: boolean;
   tmdbContext?: unknown;
+  onePaceCatalog?: unknown;
 }
 
 export async function buildInventory(options: BuildInventoryOptions): Promise<Inventory> {
@@ -216,6 +217,7 @@ export async function buildInventory(options: BuildInventoryOptions): Promise<In
     existingRelPaths,
     files,
     ...(options.tmdbContext !== undefined ? { tmdb: options.tmdbContext } : {}),
+    ...(options.onePaceCatalog !== undefined ? { onePace: options.onePaceCatalog } : {}),
   };
 
   log.info(`known names: ${inventory.knownNames.join(", ")}`);

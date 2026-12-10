@@ -20,10 +20,40 @@ import java.io.File
  */
 class MpvPlayer(private val context: Context) {
 
+    data class Track(
+        val id: Int,
+        val type: String,
+        val lang: String?,
+        val title: String?,
+        val codec: String?,
+        val selected: Boolean,
+    ) {
+        fun label(): String {
+            val parts = buildList {
+                if (!title.isNullOrBlank()) add(title)
+                if (!lang.isNullOrBlank() && title?.contains(lang, ignoreCase = true) != true) {
+                    add(lang.uppercase())
+                }
+                if (isEmpty()) add("Track $id")
+                if (!codec.isNullOrBlank()) add("[${codec.uppercase()}]")
+            }
+            return parts.joinToString(" · ")
+        }
+    }
+
     interface Listener {
         fun onPositionChanged(positionMs: Long) {}
         fun onDurationChanged(durationMs: Long) {}
         fun onPausedChanged(paused: Boolean) {}
+        fun onSpeedChanged(speed: Double) {}
+        fun onTracksChanged(
+            audioTracks: List<Track>,
+            subtitleTracks: List<Track>,
+            selectedAudioId: Int?,
+            selectedSubtitleId: Int?,
+        ) {}
+        fun onChaptersChanged(chapters: List<MediaChapter>) {}
+        fun onFileLoaded() {}
         fun onEndFile() {}
     }
 
@@ -37,6 +67,8 @@ class MpvPlayer(private val context: Context) {
             when (property) {
                 "time-pos" -> listener?.onPositionChanged(value * 1000)
                 "duration" -> listener?.onDurationChanged(value * 1000)
+                "track-list/count" -> notifyTracksChanged()
+                "chapter-list/count" -> notifyChaptersChanged()
             }
         }
 
@@ -44,17 +76,32 @@ class MpvPlayer(private val context: Context) {
             when (property) {
                 "time-pos" -> listener?.onPositionChanged((value * 1000).toLong())
                 "duration" -> listener?.onDurationChanged((value * 1000).toLong())
+                "speed" -> listener?.onSpeedChanged(value)
             }
         }
 
         override fun eventProperty(property: String, value: Boolean) {
-            if (property == "pause") listener?.onPausedChanged(value)
+            when (property) {
+                "pause" -> listener?.onPausedChanged(value)
+                "sub-visibility" -> notifyTracksChanged()
+                "eof-reached" -> if (value) listener?.onEndFile()
+            }
         }
 
-        override fun eventProperty(property: String, value: String) {}
+        override fun eventProperty(property: String, value: String) {
+            when (property) {
+                "aid", "sid" -> notifyTracksChanged()
+            }
+        }
 
         override fun event(eventId: Int) {
-            if (eventId == MPVLib.MpvEvent.MPV_EVENT_END_FILE) listener?.onEndFile()
+            when (eventId) {
+                MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
+                    listener?.onFileLoaded()
+                    notifyTracksChanged()
+                    notifyChaptersChanged()
+                }
+            }
         }
     }
 
@@ -87,6 +134,13 @@ class MpvPlayer(private val context: Context) {
         instance.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
         instance.observeProperty("duration", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
         instance.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+        instance.observeProperty("eof-reached", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+        instance.observeProperty("speed", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        instance.observeProperty("track-list/count", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+        instance.observeProperty("chapter-list/count", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+        instance.observeProperty("aid", MPVLib.MpvFormat.MPV_FORMAT_STRING)
+        instance.observeProperty("sid", MPVLib.MpvFormat.MPV_FORMAT_STRING)
+        instance.observeProperty("sub-visibility", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
 
         mpv = instance
     }
@@ -98,6 +152,11 @@ class MpvPlayer(private val context: Context) {
         instance.setOptionString("vid", "auto")
     }
 
+    fun setSurfaceSize(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        mpv?.setPropertyString("android-surface-size", "${width}x${height}")
+    }
+
     fun detachSurface() {
         val instance = mpv ?: return
         instance.setOptionString("vid", "no")
@@ -107,8 +166,12 @@ class MpvPlayer(private val context: Context) {
 
     fun play(file: File, startAtMs: Long) {
         val instance = mpv ?: return
-        if (startAtMs > 0) instance.setOptionString("start", "+${startAtMs / 1000.0}")
+        instance.setOptionString(
+            "start",
+            if (startAtMs > 0) "+${startAtMs / 1000.0}" else "none",
+        )
         instance.command(arrayOf("loadfile", file.absolutePath))
+        instance.setPropertyBoolean("pause", false)
     }
 
     fun setPaused(paused: Boolean) {
@@ -122,7 +185,33 @@ class MpvPlayer(private val context: Context) {
     fun durationMs(): Long = ((mpv?.getPropertyDouble("duration") ?: 0.0) * 1000).toLong()
 
     fun seekTo(positionMs: Long) {
-        mpv?.command(arrayOf("seek", (positionMs / 1000.0).toString(), "absolute"))
+        mpv?.command(arrayOf("seek", (positionMs.coerceAtLeast(0) / 1000.0).toString(), "absolute"))
+    }
+
+    fun seekBy(deltaMs: Long) {
+        mpv?.command(arrayOf("seek", (deltaMs / 1000.0).toString(), "relative"))
+    }
+
+    fun setSpeed(speed: Double) {
+        mpv?.setPropertyDouble("speed", speed)
+    }
+
+    fun speed(): Double = mpv?.getPropertyDouble("speed") ?: 1.0
+
+    fun setAudioTrack(trackId: Int) {
+        mpv?.setPropertyString("aid", trackId.toString())
+        notifyTracksChanged()
+    }
+
+    fun setSubtitleTrack(trackId: Int?) {
+        val instance = mpv ?: return
+        if (trackId == null) {
+            instance.setPropertyString("sid", "no")
+        } else {
+            instance.setPropertyBoolean("sub-visibility", true)
+            instance.setPropertyString("sid", trackId.toString())
+        }
+        notifyTracksChanged()
     }
 
     fun cycleSubtitles() {
@@ -131,6 +220,67 @@ class MpvPlayer(private val context: Context) {
 
     fun cycleAudio() {
         mpv?.command(arrayOf("cycle", "audio"))
+    }
+
+    private fun notifyTracksChanged() {
+        val instance = mpv ?: return
+        val cb = listener ?: return
+        val count = instance.getPropertyInt("track-list/count") ?: 0
+        val audio = mutableListOf<Track>()
+        val subs = mutableListOf<Track>()
+        for (i in 0 until count) {
+            val type = instance.getPropertyString("track-list/$i/type") ?: continue
+            if (type != "audio" && type != "sub") continue
+            val id = instance.getPropertyInt("track-list/$i/id") ?: continue
+            val track = Track(
+                id = id,
+                type = type,
+                lang = instance.getPropertyString("track-list/$i/lang"),
+                title = instance.getPropertyString("track-list/$i/title"),
+                codec = instance.getPropertyString("track-list/$i/codec"),
+                selected = instance.getPropertyBoolean("track-list/$i/selected") ?: false,
+            )
+            if (type == "audio") audio += track else subs += track
+        }
+        val selectedAudio = instance.getPropertyString("aid")?.toIntOrNull()
+            ?: audio.firstOrNull { it.selected }?.id
+        val subVisible = instance.getPropertyBoolean("sub-visibility") ?: true
+        val selectedSub = if (!subVisible) {
+            null
+        } else {
+            instance.getPropertyString("sid")?.toIntOrNull()
+                ?: subs.firstOrNull { it.selected }?.id
+        }
+        cb.onTracksChanged(audio, subs, selectedAudio, selectedSub)
+    }
+
+    private fun notifyChaptersChanged() {
+        val instance = mpv ?: return
+        val cb = listener ?: return
+        val count = instance.getPropertyInt("chapter-list/count") ?: 0
+        if (count <= 0) {
+            cb.onChaptersChanged(emptyList())
+            return
+        }
+        val totalDurationMs = ((instance.getPropertyDouble("duration") ?: 0.0) * 1000).toLong()
+        val raw = (0 until count).map { i ->
+            val title = instance.getPropertyString("chapter-list/$i/title").orEmpty().trim()
+            val startMs = ((instance.getPropertyDouble("chapter-list/$i/time") ?: 0.0) * 1000)
+                .toLong()
+                .coerceAtLeast(0L)
+            title to startMs
+        }
+        val chapters = raw.mapIndexed { i, (title, startMs) ->
+            val endMs = if (i + 1 < raw.size) {
+                raw[i + 1].second
+            } else if (totalDurationMs > startMs) {
+                totalDurationMs
+            } else {
+                Long.MAX_VALUE
+            }
+            MediaChapter(index = i, title = title, startMs = startMs, endMs = endMs)
+        }
+        cb.onChaptersChanged(chapters)
     }
 
     fun destroy() {

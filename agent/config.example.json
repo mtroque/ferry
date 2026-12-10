@@ -14,8 +14,8 @@
   "stateDir": "",
 
   "server": {
-    "_url": "The Vercel production URL. The agent only ever talks to it over the public internet.",
-    "url": "https://ferry-server.vercel.app",
+    "_url": "Your deployed sync server URL (e.g. on Vercel).",
+    "url": "https://your-ferry-server.vercel.app",
 
     "_token": "Format is <device-id>.<secret>. The device id half must be this agent's id.",
     "token": "pc-agent.REPLACE_ME_WITH_THE_PRINTED_SECRET",
@@ -40,8 +40,8 @@
   "_fontPath": "TrueType font for artwork text. Empty = auto-detect (fc-match on Linux, a system font on Windows).",
   "fontPath": "",
 
-  "_serve": "The tailnet-only file server the devices download video from. Never public.",
-  "serve": { "host": "127.0.0.1", "port": 8788 },
+  "_serve": "The local-network file server the devices download video from.",
+  "serve": { "host": "0.0.0.0", "port": 8788 },
 
   "_daemon": "`ferry-agent daemon` runs serve plus a re-scan every rescanMinutes. 0 disables re-scans.",
   "daemon": { "rescanMinutes": 180 },

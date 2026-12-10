@@ -129,17 +129,21 @@ State per episode is `(positionMs, durationMs, at, watched, watchedAt)`. `at` is
 until a progress event has been applied — an episode can be marked watched without ever
 having had a position — and `watchedAt` is `null` until a watched/unwatched event has.
 
-**Progress** — last-write-wins by `at`:
+**Progress** — furthest position wins:
 
 ```
-if event.at > stored.at:  position/duration/at := event
+if !stored.watched and stored.watchedAt != null and event.at <= stored.watchedAt:
+                          ignore   # stale progress from before an explicit unwatched reset
+elif stored.at == -1 or event.positionMs > stored.positionMs:
+                          position/duration := event, at := max(stored.at, event.at)
 else:                     ignore
 ```
 
-Equal `at` is ignored, which makes duplicate delivery a no-op rather than a flap. An
-event older than the stored one is dropped even if it arrives later — out-of-order
-delivery from a queue that was flushed twice cannot rewind a resume position, and
-neither can the tablet's stale push landing after the phone's fresh one.
+An earlier or equal `positionMs` is ignored regardless of `at`, so a stale device (for
+example a tablet left open and locked on an earlier timestamp, then unlocked after
+watching further on a phone) can never rewind progress, and duplicate delivery is a no-op
+rather than a flap. Explicitly marking an episode `unwatched` resets `positionMs` to `0`
+so a rewatch can start cleanly from the beginning.
 
 **Progress implies watched** — if `durationMs > 0` and
 `positionMs >= 0.9 * durationMs`, the same transaction also applies a `watched` event

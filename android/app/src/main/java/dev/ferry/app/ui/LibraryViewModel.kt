@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ferry.app.data.DownloadEntity
+import dev.ferry.app.data.DownloadState
 import dev.ferry.app.data.EpisodeEntity
 import dev.ferry.app.data.FerrySettings
 import dev.ferry.app.download.DownloadService
@@ -16,24 +17,57 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+private val SEASON_DIR_REGEX = Regex("""^Season\s+(\d+)(?:\s+-\s+(.+))?$""", RegexOption.IGNORE_CASE)
+
+/**
+ * Extracts the human-readable season/arc name from `relPath` (e.g.
+ * `"One Pace/Season 19 - Enies Lobby/..."` -> `"Enies Lobby"`), or null if the folder
+ * uses the bare `"Season NN"` convention.
+ */
+internal fun seasonNameFromRelPath(relPath: String): String? {
+    val parts = relPath.replace('\\', '/').split('/')
+    if (parts.size < 3) return null
+    val match = SEASON_DIR_REGEX.matchEntire(parts[1].trim()) ?: return null
+    return match.groupValues.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() }
+}
+
 data class ShowGroup(
     val show: String,
     val seasons: List<SeasonGroup>,
+    /** Whether this show participates in the automatic download window. */
+    val downloadEnabled: Boolean = true,
 ) {
     val episodeCount: Int get() = seasons.sumOf { it.episodes.size }
     val watchedCount: Int get() = seasons.sumOf { it.watchedCount }
-    /** The first unwatched episode in show order: what "Continue" plays. */
+
+    /** Whether the user has started watching this series (watched any episode or has progress). */
+    val hasStarted: Boolean
+        get() = watchedCount > 0 || seasons.any { s -> s.episodes.any { it.episode.positionMs > 0L } }
+
+    /** The first unwatched episode in show order: what Resume / Play launches. */
     val nextUp: EpisodeRow?
         get() = seasons.asSequence().flatMap { it.episodes }.firstOrNull { !it.episode.watched }
-    val posterId: String? get() = seasons.firstNotNullOfOrNull { season ->
-        season.episodes.firstNotNullOfOrNull { it.episode.posterId }
-    }
+
+    /** The season containing [nextUp], used to display its season name on the main card. */
+    val nextUpSeason: SeasonGroup?
+        get() {
+            val next = nextUp ?: return null
+            return seasons.firstOrNull { it.season == next.episode.season }
+        }
+
+    val posterId: String?
+        get() = seasons.firstNotNullOfOrNull { season ->
+            season.episodes.firstNotNullOfOrNull { it.episode.posterId }
+        }
 }
 
 data class SeasonGroup(
     val season: Int,
+    /** Named arc/season title when available from the library folder name, else null. */
+    val title: String?,
     val episodes: List<EpisodeRow>,
 ) {
+    val displayName: String get() = title ?: "Season $season"
     val watchedCount: Int get() = episodes.count { it.episode.watched }
     val allWatched: Boolean get() = episodes.isNotEmpty() && watchedCount == episodes.size
 }
@@ -43,6 +77,8 @@ data class EpisodeRow(
     val download: DownloadEntity?,
     /** In this device's download window: it should be, or become, local. */
     val inWindow: Boolean,
+    /** Whether this episode's show has automatic syncing/downloading enabled. */
+    val showDownloadEnabled: Boolean = true,
 )
 
 /** What the download window currently wants, for the status line. */
@@ -53,12 +89,20 @@ data class WindowUiState(
     val fitsEverything: Boolean = true,
 )
 
+/** Currently active download progress, shown on the home page only while downloading. */
+data class ActiveDownloadUi(
+    val episodeLabel: String,
+    val bytesDownloaded: Long,
+    val totalBytes: Long,
+    val activeCount: Int,
+)
+
 data class LibraryUiState(
     val shows: List<ShowGroup> = emptyList(),
     val queueDepth: Int = 0,
-    /** Downloads are only possible when the PC answered /health over the tailnet. */
+    /** Downloads are possible when the PC answered /health on the local network. */
     val pcOnline: Boolean = false,
-    val transport: String = "",
+    val activeDownload: ActiveDownloadUi? = null,
     val settings: FerrySettings? = null,
     val window: WindowUiState = WindowUiState(),
     val busy: Boolean = false,
@@ -86,11 +130,31 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         },
     ) { episodes, downloads, depth, settings, status ->
         val byId = downloads.associateBy { it.episodeId }
+        val episodeById = episodes.associateBy { it.episodeId }
+        val activeDownloads = downloads.filter {
+            it.state == DownloadState.RUNNING || it.state == DownloadState.QUEUED
+        }
+        val currentDl = activeDownloads.firstOrNull { it.state == DownloadState.RUNNING }
+            ?: activeDownloads.firstOrNull()
+        val activeUi = currentDl?.let { dl ->
+            val ep = episodeById[dl.episodeId]
+            val label = if (ep != null) {
+                "${ep.show} · E${ep.episode.toString().padStart(2, '0')}"
+            } else {
+                "Episode"
+            }
+            ActiveDownloadUi(
+                episodeLabel = label,
+                bytesDownloaded = dl.bytesDownloaded,
+                totalBytes = dl.totalBytes,
+                activeCount = activeDownloads.size,
+            )
+        }
         LibraryUiState(
-            shows = group(episodes, byId, status.inWindow),
+            shows = group(episodes, byId, status.inWindow, settings.excludedShows),
             queueDepth = depth,
             pcOnline = status.pcOnline,
-            transport = container.http.status(),
+            activeDownload = activeUi,
             settings = settings,
             window = status.window,
             busy = status.busy,
@@ -114,19 +178,26 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         episodes: List<EpisodeEntity>,
         downloads: Map<String, DownloadEntity>,
         targets: Set<String>,
+        excludedShows: Set<String>,
     ): List<ShowGroup> =
         episodes
             .groupBy { it.show }
             .toSortedMap()
             .map { (show, forShow) ->
+                val enabled = show !in excludedShows
                 ShowGroup(
                     show = show,
+                    downloadEnabled = enabled,
                     seasons = forShow
                         .groupBy { it.season }
                         .toSortedMap()
                         .map { (season, inSeason) ->
+                            val seasonTitle = inSeason.firstNotNullOfOrNull {
+                                seasonNameFromRelPath(it.relPath)
+                            }
                             SeasonGroup(
                                 season = season,
+                                title = seasonTitle,
                                 episodes = inSeason
                                     .sortedBy { it.episode }
                                     .map {
@@ -134,6 +205,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                                             episode = it,
                                             download = downloads[it.episodeId],
                                             inWindow = it.episodeId in targets,
+                                            showDownloadEnabled = enabled,
                                         )
                                     },
                             )
@@ -142,16 +214,14 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             }
 
     /**
-     * Sync, then recompute the window.
-     *
-     * In that order and never the other way round: the window depends on what the other
-     * device has watched, so recomputing before syncing would plan against a stale
-     * target set.
+     * Sync, recompute the download window, probe the media host on the local network,
+     * and kick off background downloads automatically if the PC is reachable.
      */
     fun refresh() {
         viewModelScope.launch {
             busy.value = true
             val flushed = container.sync.flush()
+            val settings = container.settings.current()
 
             val status = container.downloads.refreshWindow()
             window.value = WindowUiState(
@@ -162,42 +232,26 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             )
             inWindow.value = status.target.mapTo(HashSet()) { it.episodeId }
 
+            val reachable = if (settings.agentUrl.isNotBlank()) {
+                container.agentApi.reachable()
+            } else {
+                false
+            }
+            pcOnline.value = reachable
+
+            if (reachable && settings.autoDownload && status.plan.fetch.isNotEmpty()) {
+                DownloadService.start(getApplication())
+            }
+
             message.value = when {
-                flushed == null && container.settings.current().configured ->
-                    "Server unreachable - queue kept"
+                flushed == null && settings.configured ->
+                    "Server unreachable — queue kept"
                 flushed != null && flushed.pushed > 0 -> "Synced ${flushed.pushed} event(s)"
                 status.pruned > 0 -> "Freed ${status.pruned} watched episode(s)"
                 else -> null
             }
             busy.value = false
         }
-    }
-
-    /**
-     * Check whether the PC is reachable and start a download run if it is.
-     *
-     * This is the only place the app deliberately brings the tailnet up while in the
-     * foreground; it is a button, not a poll, so it costs battery only when asked.
-     */
-    fun checkForDownloads() {
-        viewModelScope.launch {
-            busy.value = true
-            val reachable = container.agentApi.reachable()
-            pcOnline.value = reachable
-            if (reachable) {
-                DownloadService.start(getApplication())
-                message.value = "Downloading what the window is missing"
-            } else {
-                container.http.stopTailnet()
-                message.value = "PC is off - playing local copies"
-            }
-            busy.value = false
-        }
-    }
-
-    fun stopDownloads() {
-        DownloadService.stop(getApplication())
-        message.value = "Downloads stopped"
     }
 
     fun syncNow() = refresh()
@@ -219,6 +273,31 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Opt a single series in or out of the automatic download window. */
+    fun toggleShowDownload(show: String, enabled: Boolean) {
+        viewModelScope.launch {
+            container.settings.setShowAutoDownload(show, enabled)
+            val currentSettings = container.settings.current()
+            val status = container.downloads.refreshWindow()
+            window.value = WindowUiState(
+                targetSize = status.target.size,
+                missing = status.missing,
+                shortfallGb = status.shortfallBytes / (1024 * 1024 * 1024),
+                fitsEverything = status.fitsEverything,
+            )
+            inWindow.value = status.target.mapTo(HashSet()) { it.episodeId }
+            if (enabled && pcOnline.value && currentSettings.autoDownload && status.plan.fetch.isNotEmpty()) {
+                DownloadService.start(getApplication())
+            }
+            message.value = when {
+                !enabled && status.pruned > 0 ->
+                    "Sync off for $show · freed ${status.pruned} episode(s)"
+                !enabled -> "Sync off for $show"
+                else -> "Sync on for $show (up to ${currentSettings.downloadWindowSize} unwatched)"
+            }
+        }
+    }
+
     fun enroll(serverUrl: String, code: String, deviceId: String, protectionBypass: String) {
         viewModelScope.launch {
             busy.value = true
@@ -235,8 +314,6 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 refresh()
                 "Enrolled as ${response.device.id}"
             } catch (e: ApiException) {
-                // The server deliberately refuses to say whether a code is unknown or
-                // already used, so its message is passed through as-is.
                 "Enrollment failed: ${e.message}"
             } catch (e: Exception) {
                 "Enrollment failed: ${e.message ?: "could not reach the server"}"
@@ -245,27 +322,63 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun saveSettings(
-        agentUrl: String,
-        protectionBypass: String,
-        tsnetAuthKey: String,
-        autoDownload: Boolean,
-    ) {
+    fun updateAgentUrl(agentUrl: String) {
         viewModelScope.launch {
-            container.settings.update(
-                agentUrl = agentUrl,
-                protectionBypass = protectionBypass,
-                tsnetAuthKey = tsnetAuthKey,
-                autoDownload = autoDownload,
-            )
-            message.value = "Settings saved"
+            container.settings.update(agentUrl = agentUrl)
+            message.value = "Media host updated"
             refresh()
         }
     }
 
-    fun suggestedDeviceId(isTablet: Boolean): String = container.settings.suggestedDeviceId(isTablet)
+    fun updateAutoDownload(enabled: Boolean) {
+        viewModelScope.launch {
+            container.settings.update(autoDownload = enabled)
+            if (enabled && pcOnline.value) {
+                val status = container.downloads.refreshWindow()
+                if (status.plan.fetch.isNotEmpty()) {
+                    DownloadService.start(getApplication())
+                }
+            }
+        }
+    }
 
-    fun loginUrl(): String? = container.http.loginUrl()
+    fun updateDownloadWindowSize(size: Int) {
+        viewModelScope.launch {
+            container.settings.update(downloadWindowSize = size)
+            val status = container.downloads.refreshWindow()
+            window.value = WindowUiState(
+                targetSize = status.target.size,
+                missing = status.missing,
+                shortfallGb = status.shortfallBytes / (1024 * 1024 * 1024),
+                fitsEverything = status.fitsEverything,
+            )
+            inWindow.value = status.target.mapTo(HashSet()) { it.episodeId }
+            val currentSettings = container.settings.current()
+            if (pcOnline.value && currentSettings.autoDownload && status.plan.fetch.isNotEmpty()) {
+                DownloadService.start(getApplication())
+            }
+        }
+    }
+
+    fun updateAutoSkipIntro(enabled: Boolean) {
+        viewModelScope.launch {
+            container.settings.update(autoSkipIntro = enabled)
+        }
+    }
+
+    fun updateAutoResumeCrossDevice(enabled: Boolean) {
+        viewModelScope.launch {
+            container.settings.update(autoResumeCrossDevice = enabled)
+        }
+    }
+
+    fun updateAutoPlayNext(enabled: Boolean) {
+        viewModelScope.launch {
+            container.settings.update(autoPlayNext = enabled)
+        }
+    }
+
+    fun suggestedDeviceId(isTablet: Boolean): String = container.settings.suggestedDeviceId(isTablet)
 
     suspend fun artwork(artworkId: String) = container.artwork.load(artworkId)
 }

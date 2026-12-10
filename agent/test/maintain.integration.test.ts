@@ -60,6 +60,7 @@ const run = (overrides: Record<string, unknown> = {}) =>
     log: log(),
     showName: "One Pace",
     register: false,
+    fetchOnePace: false,
     ...overrides,
   });
 
@@ -97,12 +98,10 @@ describe("a clean run", () => {
     expect(seasonNfo).toContain("<title>Post-Enies Lobby</title>");
     expect(seasonNfo).toContain("<plot>One Pace edit of the Post-Enies Lobby arc.</plot>");
 
-    // Artwork: rendered from the extracted frames, with folder.jpg a copy of the poster.
-    expect(await exists(join(seasonDir, "poster.jpg"))).toBe(true);
-    expect(await exists(join(seasonDir, "thumb.jpg"))).toBe(true);
-    const poster = await readFile(join(seasonDir, "poster.jpg"));
-    const folder = await readFile(join(seasonDir, "folder.jpg"));
-    expect(folder.equals(poster)).toBe(true);
+    // Image generation is disabled: maintain writes NFOs and moves videos only.
+    expect(await exists(join(seasonDir, "poster.jpg"))).toBe(false);
+    expect(await exists(join(seasonDir, "thumb.jpg"))).toBe(false);
+    expect(await exists(join(seasonDir, "folder.jpg"))).toBe(false);
 
     // The downloads folder is empty: every file was moved, none copied.
     expect(Object.keys(await snapshotTree(env.downloads))).toEqual([]);
@@ -290,4 +289,26 @@ describe("housekeeping", () => {
     const kept = await listDirs(join(env.state, "runs"));
     expect(kept.filter((d) => /^\d{8}-\d{6}$/.test(d))).toHaveLength(env.config.keepRuns);
   }, 300_000);
+
+  test("embeds the One Pace catalog in inventory.json when provided", async () => {
+    await seedExistingSeason();
+    await seedDownloads(1);
+    const catalog = {
+      sourceUrl: "https://onepace.net/en/watch",
+      arcs: [
+        {
+          slug: "post-enies-lobby",
+          title: "Post-Enies Lobby",
+          special: false,
+          episodes: [{ part: 1, title: "Fist of Love" }],
+        },
+      ],
+    };
+    const result = await run({ onePaceCatalog: catalog });
+    expect(result.status).toBe("completed");
+    if (result.status !== "completed") return;
+
+    const inv = JSON.parse(await readFile(runPaths(env.state, result.runId).inventory, "utf8"));
+    expect(inv.onePace).toEqual(catalog);
+  }, 120_000);
 });

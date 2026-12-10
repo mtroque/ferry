@@ -213,7 +213,7 @@ export async function syncArtwork(
 
   for (const [key, entry] of seasons) {
     const refs: ArtworkRefs = {};
-    for (const kind of ["poster", "thumb"] as const) {
+    for (const kind of ["poster"] as const) {
       // A library entry's `artwork` still holds library-relative *paths*; this module
       // is the boundary where a path becomes a content hash.
       const rel = entry.artwork[kind];

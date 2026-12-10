@@ -63,10 +63,20 @@ data class SyncEventDto(
 )
 
 @Serializable
+data class PlaybackPreferencesDto(
+    val speed: Double = 1.0,
+    val audioLang: String? = null,
+    val subtitleLang: String? = null,
+    val subtitlesEnabled: Boolean? = null,
+    val updatedAt: Long = 0,
+)
+
+@Serializable
 data class SyncRequestDto(
     val deviceId: String,
     val cursor: String,
     val events: List<SyncEventDto>,
+    val showPreferences: Map<String, PlaybackPreferencesDto>? = null,
 )
 
 @Serializable
@@ -90,6 +100,7 @@ data class SyncResponseDto(
      * pages. Defaults to false so an older server still parses.
      */
     val hasMore: Boolean = false,
+    val showPreferences: Map<String, PlaybackPreferencesDto>? = null,
 )
 
 // --- enrollment ---------------------------------------------------------------

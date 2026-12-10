@@ -329,3 +329,96 @@ describe("catalog", () => {
     expect(res.body.detail).toContain("artwork.poster");
   });
 });
+
+describe("POST /sync: playback preferences", () => {
+  test("merges playback preferences across devices with last-write-wins", async () => {
+    const phonePrefs = {
+      speed: 1.25,
+      audioLang: "jpn",
+      subtitleLang: "eng",
+      subtitlesEnabled: true,
+      updatedAt: 2000,
+    };
+    const r1 = await h.call("/sync", {
+      body: { deviceId: "ferry-phone", cursor: "0", events: [], preferences: phonePrefs },
+    });
+    expect(r1.status).toBe(200);
+    expect(r1.body.preferences).toEqual(phonePrefs);
+
+    // Tablet polling without sending preferences receives the phone's preferences.
+    const r2 = await h.call("/sync", {
+      body: { deviceId: "ferry-tablet", cursor: "0", events: [] },
+      token: h.tokens["ferry-tablet"],
+    });
+    expect(r2.status).toBe(200);
+    expect(r2.body.preferences).toEqual(phonePrefs);
+
+    // Stale preferences do not overwrite newer ones.
+    const stale = { ...phonePrefs, speed: 1.0, updatedAt: 1000 };
+    const r3 = await h.call("/sync", {
+      body: { deviceId: "ferry-tablet", cursor: "0", events: [], preferences: stale },
+      token: h.tokens["ferry-tablet"],
+    });
+    expect(r3.status).toBe(200);
+    expect(r3.body.preferences).toEqual(phonePrefs);
+
+    // Newer preferences win.
+    const newer = {
+      speed: 1.5,
+      audioLang: "eng",
+      subtitleLang: null,
+      subtitlesEnabled: false,
+      updatedAt: 3000,
+    };
+    const r4 = await h.call("/sync", {
+      body: { deviceId: "ferry-tablet", cursor: "0", events: [], preferences: newer },
+      token: h.tokens["ferry-tablet"],
+    });
+    expect(r4.status).toBe(200);
+    expect(r4.body.preferences).toEqual(newer);
+  });
+
+  test("merges per-series playback preferences independently across devices", async () => {
+    const onePace = {
+      speed: 1.25,
+      audioLang: "jpn",
+      subtitleLang: "eng",
+      subtitlesEnabled: true,
+      updatedAt: 2000,
+    };
+    const silo = {
+      speed: 1.0,
+      audioLang: "eng",
+      subtitleLang: null,
+      subtitlesEnabled: false,
+      updatedAt: 2500,
+    };
+
+    const r1 = await h.call("/sync", {
+      body: {
+        deviceId: "ferry-phone",
+        cursor: "0",
+        events: [],
+        showPreferences: { "One Pace": onePace },
+      },
+    });
+    expect(r1.status).toBe(200);
+    expect(r1.body.showPreferences).toEqual({ "One Pace": onePace });
+
+    const r2 = await h.call("/sync", {
+      body: {
+        deviceId: "ferry-tablet",
+        cursor: "0",
+        events: [],
+        showPreferences: { Silo: silo, "One Pace": { ...onePace, speed: 1.5, updatedAt: 1000 } },
+      },
+      token: h.tokens["ferry-tablet"],
+    });
+    expect(r2.status).toBe(200);
+    // One Pace stays at 1.25 (newer timestamp 2000 > 1000); Silo is added independently.
+    expect(r2.body.showPreferences).toEqual({
+      "One Pace": onePace,
+      Silo: silo,
+    });
+  });
+});

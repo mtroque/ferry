@@ -7,6 +7,7 @@ import dev.ferry.app.data.DownloadEntity
 import dev.ferry.app.data.DownloadState
 import dev.ferry.app.data.EpisodeDao
 import dev.ferry.app.data.EpisodeEntity
+import dev.ferry.app.data.SettingsStore
 import dev.ferry.app.media.EpisodeId
 import dev.ferry.app.net.AgentApi
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +35,7 @@ class DownloadRepository(
     private val downloads: DownloadDao,
     private val episodes: EpisodeDao,
     private val agent: AgentApi,
+    private val settings: SettingsStore,
 ) {
     val all: Flow<List<DownloadEntity>> get() = downloads.observeAll()
 
@@ -80,7 +82,12 @@ class DownloadRepository(
      */
     suspend fun refreshWindow(): WindowStatus {
         val all = episodes.all()
-        val target = DownloadWindow.targetSet(all)
+        val currentSettings = settings.current()
+        val target = DownloadWindow.targetSet(
+            episodes = all,
+            size = currentSettings.downloadWindowSize,
+            excludedShows = currentSettings.excludedShows,
+        )
 
         val pruned = pruneOutsideWindow(target)
 
@@ -303,5 +310,14 @@ class DownloadRepository(
      * now the window rule applied rather than its own policy: a watched episode is
      * outside the target set by definition.
      */
-    suspend fun pruneWatched(): Int = pruneOutsideWindow(DownloadWindow.targetSet(episodes.all()))
+    suspend fun pruneWatched(): Int {
+        val currentSettings = settings.current()
+        return pruneOutsideWindow(
+            DownloadWindow.targetSet(
+                episodes = episodes.all(),
+                size = currentSettings.downloadWindowSize,
+                excludedShows = currentSettings.excludedShows,
+            ),
+        )
+    }
 }

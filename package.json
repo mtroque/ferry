@@ -2,7 +2,7 @@
   "name": "ferry",
   "private": true,
   "type": "module",
-  "version": "0.1.0",
+  "version": "1.2.0",
   "description": "Offline-first personal media system: state in the cloud, media on a PC that is usually off",
   "workspaces": [
     "packages/*",

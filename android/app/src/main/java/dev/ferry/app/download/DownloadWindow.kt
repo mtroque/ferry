@@ -36,18 +36,20 @@ object DownloadWindow {
         compareBy({ it.season }, { it.episode }, { it.episodeId })
 
     /**
-     * The target set: the first [size] unwatched episodes of each show, in show order.
+     * The target set: the first [size] unwatched episodes of each enabled show, in show order.
      *
      * Episodes `cleanup` has already deleted from the PC are skipped rather than
      * counted - the bytes are gone for good, so counting them would park the window on
-     * top of a hole and stop it ever filling.
+     * top of a hole and stop it ever filling. Shows in [excludedShows] are omitted so the
+     * user can opt specific series out of automatic syncing/downloading on this device.
      */
     fun targetSet(
         episodes: List<EpisodeEntity>,
         size: Int = WINDOW_SIZE,
+        excludedShows: Set<String> = emptySet(),
     ): List<EpisodeEntity> =
         episodes
-            .filter { it.removedAt == null && !it.watched }
+            .filter { it.removedAt == null && !it.watched && it.show !in excludedShows }
             .groupBy { it.show }
             .toSortedMap()
             .values

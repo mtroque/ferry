@@ -33,13 +33,14 @@ import {
   type ApiError,
   type CatalogEpisodeInput,
   type DeviceRole,
+  type PlaybackPreferences,
   type SyncEvent,
 } from "./shared.js";
 import { authenticate, generateEnrollCode, mintCredential, roleAllows, sha256Hex } from "./auth.js";
 import type { ServerConfig } from "./config.js";
 import { DeviceIdTakenError, type DeviceRecord, type FerryStore } from "./storage/store.js";
 
-export const SERVER_VERSION = "0.2.0";
+export const SERVER_VERSION = "1.2.0";
 
 export type Env = { Variables: { device: DeviceRecord } };
 
@@ -199,9 +200,35 @@ export function createApp(store: FerryStore, config: ServerConfig, options: AppO
       parsed.push(result.value);
     }
 
+    let incomingPrefs: PlaybackPreferences | null = null;
+    if (raw.preferences !== undefined && raw.preferences !== null) {
+      const parsedPrefs = parsePlaybackPreferences(raw.preferences);
+      if (!parsedPrefs.ok) {
+        return c.json(err("invalid_preferences", parsedPrefs.detail), 400);
+      }
+      incomingPrefs = parsedPrefs.value;
+    }
+
+    let incomingShowPrefs: Record<string, PlaybackPreferences> | null = null;
+    if (raw.showPreferences !== undefined && raw.showPreferences !== null) {
+      const parsedShowPrefs = parseShowPlaybackPreferences(raw.showPreferences);
+      if (!parsedShowPrefs.ok) {
+        return c.json(err("invalid_show_preferences", parsedShowPrefs.detail), 400);
+      }
+      incomingShowPrefs = parsedShowPrefs.value;
+    }
+
     const ts = now();
     // One transaction for the whole batch: partial application never happens.
     await store.applyEvents(parsed, ts);
+
+    const preferences = incomingPrefs
+      ? await store.mergePlaybackPreferences(incomingPrefs)
+      : await store.getPlaybackPreferences();
+
+    const showPreferences = incomingShowPrefs
+      ? await store.mergeShowPreferences(incomingShowPrefs)
+      : await store.getAllShowPreferences();
 
     const page = await store.changesSince(cursor, MAX_CHANGES_PER_SYNC);
     return c.json({
@@ -209,6 +236,8 @@ export function createApp(store: FerryStore, config: ServerConfig, options: AppO
       serverTime: ts,
       changes: page.changes,
       hasMore: page.hasMore,
+      ...(preferences ? { preferences } : {}),
+      ...(Object.keys(showPreferences).length > 0 ? { showPreferences } : {}),
     });
   });
 
@@ -460,6 +489,60 @@ export function createApp(store: FerryStore, config: ServerConfig, options: AppO
 }
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; detail: string };
+
+function parsePlaybackPreferences(raw: unknown): Parsed<PlaybackPreferences> {
+  if (typeof raw !== "object" || raw === null) return { ok: false, detail: "must be an object" };
+  const o = raw as Record<string, unknown>;
+  if (typeof o.speed !== "number" || !Number.isFinite(o.speed) || o.speed < 0.25 || o.speed > 4.0) {
+    return { ok: false, detail: "speed must be a number in 0.25..4.0" };
+  }
+  if (o.audioLang !== null && o.audioLang !== undefined && (typeof o.audioLang !== "string" || o.audioLang.length > 32)) {
+    return { ok: false, detail: "audioLang must be a string (<=32 chars) or null" };
+  }
+  if (o.subtitleLang !== null && o.subtitleLang !== undefined && (typeof o.subtitleLang !== "string" || o.subtitleLang.length > 32)) {
+    return { ok: false, detail: "subtitleLang must be a string (<=32 chars) or null" };
+  }
+  if (o.subtitlesEnabled !== null && o.subtitlesEnabled !== undefined && typeof o.subtitlesEnabled !== "boolean") {
+    return { ok: false, detail: "subtitlesEnabled must be a boolean or null" };
+  }
+  if (typeof o.updatedAt !== "number" || !Number.isSafeInteger(o.updatedAt) || o.updatedAt < 0) {
+    return { ok: false, detail: "updatedAt must be a non-negative integer" };
+  }
+  return {
+    ok: true,
+    value: {
+      speed: o.speed,
+      audioLang: typeof o.audioLang === "string" && o.audioLang.trim().length > 0 ? o.audioLang.trim() : null,
+      subtitleLang: typeof o.subtitleLang === "string" && o.subtitleLang.trim().length > 0 ? o.subtitleLang.trim() : null,
+      subtitlesEnabled: typeof o.subtitlesEnabled === "boolean" ? o.subtitlesEnabled : null,
+      updatedAt: o.updatedAt,
+    },
+  };
+}
+
+function parseShowPlaybackPreferences(
+  raw: unknown,
+): Parsed<Record<string, PlaybackPreferences>> {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { ok: false, detail: "showPreferences must be an object" };
+  }
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (entries.length > 500) {
+    return { ok: false, detail: "at most 500 shows in showPreferences" };
+  }
+  const out: Record<string, PlaybackPreferences> = {};
+  for (const [show, value] of entries) {
+    if (show.length === 0 || show.length > 200) {
+      return { ok: false, detail: "show key must be 1..200 chars" };
+    }
+    const parsed = parsePlaybackPreferences(value);
+    if (!parsed.ok) {
+      return { ok: false, detail: `showPreferences[${show}]: ${parsed.detail}` };
+    }
+    out[show] = parsed.value;
+  }
+  return { ok: true, value: out };
+}
 
 function parseCatalogEpisode(raw: unknown): Parsed<CatalogEpisodeInput> {
   if (typeof raw !== "object" || raw === null) return { ok: false, detail: "must be an object" };

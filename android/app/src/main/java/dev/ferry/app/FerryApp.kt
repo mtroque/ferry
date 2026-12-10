@@ -30,11 +30,10 @@ class FerryApp : Application(), Configuration.Provider {
         DownloadService.createChannel(this)
 
         // Sync on app open, then periodically. The queue is the source of truth, so a
-        // failed flush here costs nothing - and neither of these starts the tailnet.
+        // failed flush here costs nothing.
         SyncScheduler.enqueueNow(this)
         SyncScheduler.schedulePeriodic(this)
-        // A separate, less frequent check decides whether the PC is worth waking the
-        // tailnet node for.
+        // A separate, less frequent check fills the download window when on the home LAN.
         DownloadScheduler.schedulePeriodic(this)
     }
 
@@ -46,8 +45,7 @@ class FerryContainer(app: Application) {
     val settings: SettingsStore = SettingsStore(app)
     val database: FerryDatabase = FerryDatabase.build(app)
 
-    /** The one place that knows which traffic goes over the tailnet and which does not. */
-    val http: FerryHttp by lazy { HttpProvider.create(app, settings) }
+    val http: FerryHttp by lazy { HttpProvider.create() }
 
     val serverApi: ServerApi by lazy { ServerApi(http, settings) }
     val agentApi: AgentApi by lazy { AgentApi(http, settings) }
@@ -65,7 +63,7 @@ class FerryContainer(app: Application) {
         )
     }
     val downloads: DownloadRepository by lazy {
-        DownloadRepository(app, database.downloads(), database.episodes(), agentApi)
+        DownloadRepository(app, database.downloads(), database.episodes(), agentApi, settings)
     }
 }
 

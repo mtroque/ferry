@@ -1,12 +1,18 @@
 ## Mode: `local` — One Pace and other fan edits
 
-There is no external metadata source. Everything comes from the files.
+There is no TMDB source. For One Pace, `inventory.json` may include a `onePace` catalog
+fetched from `onepace.net/en/watch` with official episode titles per arc and part number.
+Everything else comes from the files.
 
 **Titles**, in order of preference:
 
-1. `probe.embeddedTitle`, when it is a real title and not a release string.
-2. The filename with release clutter stripped.
-3. `<Arc Name> NN` — the arc name followed by the zero-padded episode number, e.g.
+1. `probe.embeddedTitle`, when it is a real episode title (not null, not a release string,
+   and not just `<Arc Name> NN`).
+2. `onePace` in `inventory.json`, when present: match the arc by its title and the episode
+   by its `part` number within that arc, and use its exact `title` (and sanitized
+   `filenameTitle`).
+3. The filename with release clutter stripped.
+4. `<Arc Name> NN` — the arc name followed by the zero-padded episode number, e.g.
    `Post-Enies Lobby 03`.
 
 **Season numbering** continues from the highest existing season. Existing seasons are

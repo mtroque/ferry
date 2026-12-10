@@ -26,6 +26,7 @@ import { seasonKey, syncArtwork } from "../artwork-sync.js";
 import { requestPlan } from "./claude.js";
 import { executePlan, type ExecuteResult, type TmdbEpisodeMetadata } from "./execute.js";
 import { buildInventory, locateShow, writeInventory } from "./inventory.js";
+import { fetchOnePaceCatalog, isOnePaceShow, type OnePaceCatalog } from "./onepace.js";
 import { TmdbClient, buildTmdbContext, type TmdbContext } from "./tmdb.js";
 
 export interface MaintainOptions {
@@ -40,6 +41,10 @@ export interface MaintainOptions {
   extractFrames?: boolean;
   renderArtwork?: boolean;
   register?: boolean;
+  /** Fetch One Pace episode titles from onepace.net in local mode (default true). */
+  fetchOnePace?: boolean;
+  /** Pre-fetched One Pace catalog (for tests). */
+  onePaceCatalog?: OnePaceCatalog;
 }
 
 export type MaintainResult =
@@ -59,7 +64,7 @@ export async function maintain(options: MaintainOptions): Promise<MaintainResult
   log.info(`run directory: ${run.dir}`);
   log.info(`scratch:       ${run.scratch}`);
 
-  // --- TMDB context, before the inventory so it can be embedded -----------
+  // --- TMDB / One Pace context, before the inventory so it can be embedded -
   const location = await locateShow(config, options.showName);
   const mode: MaintenanceMode = options.mode ?? location.settings.source;
   let tmdbContext: TmdbContext | undefined;
@@ -72,6 +77,19 @@ export async function maintain(options: MaintainOptions): Promise<MaintainResult
     );
   }
 
+  let onePaceCatalog: OnePaceCatalog | undefined = options.onePaceCatalog;
+  if (!onePaceCatalog && mode === "local" && isOnePaceShow(options.showName) && (options.fetchOnePace ?? true)) {
+    try {
+      onePaceCatalog = await fetchOnePaceCatalog();
+      const totalEpisodes = onePaceCatalog.arcs.reduce((n, a) => n + a.episodes.length, 0);
+      log.info(
+        `One Pace catalog: ${onePaceCatalog.arcs.length} arc(s), ${totalEpisodes} episode title(s) from ${onePaceCatalog.sourceUrl}`,
+      );
+    } catch (e) {
+      log.warn(`could not fetch One Pace titles from onepace.net (continuing without them): ${(e as Error).message}`);
+    }
+  }
+
   // --- 1. inventory -------------------------------------------------------
   const inventory = await buildInventory({
     config,
@@ -81,8 +99,9 @@ export async function maintain(options: MaintainOptions): Promise<MaintainResult
     ...(options.downloadsDir ? { downloadsDir: options.downloadsDir } : {}),
     ...(options.rules ? { rules: options.rules } : {}),
     mode,
-    ...(options.extractFrames !== undefined ? { extractFrames: options.extractFrames } : {}),
+    extractFrames: options.extractFrames ?? false,
     ...(tmdbContext ? { tmdbContext } : {}),
+    ...(onePaceCatalog ? { onePaceCatalog } : {}),
   });
   await writeInventory(run, inventory);
 
@@ -138,13 +157,11 @@ export async function maintain(options: MaintainOptions): Promise<MaintainResult
     inventory,
     plan,
     targets,
-    ...(options.renderArtwork !== undefined ? { renderArtwork: options.renderArtwork } : {}),
+    renderArtwork: options.renderArtwork ?? false,
     ...(tmdbPieces
       ? {
           tmdbByEpisodeId: tmdbPieces.byEpisodeId,
           seasonOverrides: tmdbPieces.seasonOverrides,
-          externalArtwork: makeTmdbArtworkProvider(config, tmdbContext!, log),
-          episodeStill: makeTmdbStillProvider(config, tmdbPieces.stillByEpisodeId, log),
         }
       : {}),
   });

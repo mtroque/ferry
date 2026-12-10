@@ -55,8 +55,19 @@ interface EpisodeDao {
         removedAt: Long?,
     ): Int
 
-    @Query("UPDATE episodes SET positionMs = :positionMs, stateAt = :at WHERE episodeId = :episodeId AND stateAt < :at")
+    @Query(
+        """
+        UPDATE episodes
+           SET positionMs = :positionMs,
+               stateAt = CASE WHEN :at > stateAt THEN :at ELSE stateAt END
+         WHERE episodeId = :episodeId
+           AND (stateAt = -1 OR positionMs < :positionMs)
+        """,
+    )
     suspend fun applyProgress(episodeId: String, positionMs: Long, at: Long): Int
+
+    @Query("UPDATE episodes SET positionMs = :positionMs, stateAt = :at WHERE episodeId = :episodeId")
+    suspend fun forceProgress(episodeId: String, positionMs: Long, at: Long): Int
 
     @Query("UPDATE episodes SET watched = :watched, watchedAt = :at WHERE episodeId = :episodeId")
     suspend fun setWatched(episodeId: String, watched: Boolean, at: Long?)

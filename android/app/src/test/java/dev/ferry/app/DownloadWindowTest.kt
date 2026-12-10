@@ -132,6 +132,20 @@ class DownloadWindowTest {
     }
 
     @Test
+    fun `excluded shows are omitted from the target set and become prunable`() {
+        val episodes = library(1, 30) + library(1, 30, show = "Frieren")
+        val target = DownloadWindow.targetSet(episodes, excludedShows = setOf("One Piece"))
+        assertEquals(0, target.count { it.show == "One Piece" })
+        assertEquals(WINDOW_SIZE, target.count { it.show == "Frieren" })
+
+        val have = listOf(ep(1, 1, show = "One Piece").episodeId, ep(1, 1, show = "Frieren").episodeId)
+        assertEquals(
+            listOf(ep(1, 1, show = "One Piece").episodeId),
+            DownloadWindow.prunable(have, target),
+        )
+    }
+
+    @Test
     fun `show order is by season then episode, not by catalog order`() {
         val shuffled = listOf(ep(2, 1), ep(1, 2), ep(1, 1), ep(2, 2))
         val target = DownloadWindow.targetSet(shuffled, size = 4)

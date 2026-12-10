@@ -260,7 +260,7 @@ export async function executePlan(options: ExecuteOptions): Promise<ExecuteResul
       }
       const suppliedNames = new Set(supplied.written.map((f) => toPosix(f).split("/").pop()));
 
-      if (options.renderArtwork ?? true) {
+      if (options.renderArtwork ?? false) {
         const artwork = await renderSeasonArtwork({
           skipPoster: suppliedNames.has("poster.jpg"),
           skipThumb: suppliedNames.has("thumb.jpg"),

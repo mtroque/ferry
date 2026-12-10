@@ -262,24 +262,19 @@ export class ProbeCache {
 // ---------------------------------------------------------------------------
 
 /**
- * Season artwork beside the episodes.
+ * Show-level poster (`<Show>/poster.jpg`).
  *
- * Takes the season folder's real name rather than rebuilding `Season NN`: the folder may
- * be `Season 19 - Enies Lobby`, and reconstructing the name would look in a directory
- * that does not exist and silently report no artwork.
+ * Season and episode thumbnails/posters are no longer generated or synced; every
+ * episode of a show shares the show's poster.
  */
-async function artworkFor(libraryRoot: string, show: string, seasonDir: string): Promise<ArtworkRefs> {
-  const dir = `${show}/${seasonDir}`;
-  const refs: ArtworkRefs = {};
-  for (const [field, file] of [["poster", "poster.jpg"], ["thumb", "thumb.jpg"]] as const) {
-    try {
-      await stat(join(libraryRoot, dir, file));
-      refs[field] = `${dir}/${file}`;
-    } catch {
-      // No artwork yet: the phone falls back to a placeholder.
-    }
+async function artworkFor(libraryRoot: string, show: string): Promise<ArtworkRefs> {
+  const file = `${show}/poster.jpg`;
+  try {
+    await stat(join(libraryRoot, file));
+    return { poster: file };
+  } catch {
+    return {};
   }
-  return refs;
 }
 
 export interface BuildIndexOptions {
@@ -328,7 +323,7 @@ export async function buildIndex(
         title: nfoTitle ?? titleFromFilename(path),
         sizeBytes: info.size,
         durationMs: measured.durationMs,
-        artwork: await artworkFor(root, parsed.show, parsed.seasonDir),
+        artwork: await artworkFor(root, parsed.show),
       });
     }
   }

@@ -1,96 +1,94 @@
 # ferry
 
-A personal, offline-first media system for watching shows in a **rolling window**:
-torrent two or three seasons onto the PC, let a phone and a tablet keep themselves
-stocked, watch offline, delete what has been watched, torrent the next ones.
+Host your own media collection on your PC, download episodes automatically onto your
+Android devices over your home network, and sync watch progress and playback settings
+through a lightweight cloud service you can host for free — so you can watch seamlessly
+offline across your phone and tablet without needing an always-on machine serving the
+media itself.
 
-Jellyfin does not fit that, for three specific reasons: its offline downloads do not
-sync a resume position or a watched flag, the media host is not on 24/7, and the rest of
-it is unnecessary. ferry's answer is to split *state* from *media*.
+> **Note:** ferry is built around my personal preferences and ways of watching (offline
+> rolling downloads, styled ASS subtitles via libmpv, and an episodic anime/TV workflow).
+> Feel free to fork it and adjust it to fit your own setup.
 
-> **State lives in the cloud. Media lives on a PC that is usually off, and moves only
-> over the tailnet.**
+## How it works
+
+Traditional self-hosted media servers assume the machine holding your video files is on
+24/7, and their offline downloads rarely keep resume positions, watched flags, or track
+preferences in sync across devices. **ferry** splits *state* from *media*:
+
+> **State lives in the cloud (free tier). Media lives on your PC — which can stay off
+> most of the time — and transfers directly over your local network when you're at home.**
 
 | Component | Runs on | Owns | Never does |
 |---|---|---|---|
-| [`server`](server/) | Vercel Function (`hnd1`) + Turso | catalog, progress, watched flags, device credentials, artwork, change feed | touch video, transcode, stream |
-| [`agent`](agent/) | the PC (NixOS + Windows) | the media library, video serving, maintenance, cleanup | store playback state |
-| [`android`](android/) | phone **and** tablet | local downloads, playback, the offline event queue | depend on the PC being on to browse |
-| [`tsnet-android`](tsnet-android/) | inside the APK | tailnet membership and a local proxy | anything else |
+| [`server`](server/) | Vercel Function + Turso (free tier) | catalog, progress, watched flags, playback preferences, device credentials, artwork, change feed | touch video, transcode, stream |
+| [`agent`](agent/) | your PC (Linux / Windows) | the media library, LAN video serving, maintenance, cleanup | store playback state |
+| [`android`](android/) | phone **and** tablet | local downloads, libmpv playback, the offline event queue | depend on the PC being on to browse or watch |
 
 ```mermaid
 flowchart LR
-  subgraph Cloud["Vercel hnd1 + Turso — always on"]
-    S["server<br/>Hono on Node<br/>catalog · state · artwork · devices"]
+  subgraph Cloud["Vercel + Turso — always on (free tier)"]
+    S["server<br/>Hono on Node<br/>catalog · state · prefs · artwork · devices"]
   end
 
-  subgraph PC["PC — on only when I use it"]
-    A["agent<br/>Bun CLI + file server"]
+  subgraph PC["PC — on only when you use it"]
+    A["agent<br/>Bun CLI + LAN file server"]
     L[("media library<br/>+ NFOs + artwork")]
     ST[("state dir<br/>runs/ logs/ scratch/")]
-    CC["claude -p<br/>(Read only)"]
     A --- L
     A --- ST
-    A --- CC
   end
 
-  subgraph Phone["ferry-phone"]
-    TP["tsnet node"]
-    AP["android app"]
+  subgraph Devices["Android devices"]
+    AP["phone app"]
+    AT["tablet app"]
   end
 
-  subgraph Tablet["ferry-tablet"]
-    TT["tsnet node"]
-    AT["android app"]
-  end
-
-  AP -. "sync + artwork — public internet" .-> S
-  AT -. "sync + artwork — public internet" .-> S
+  AP -. "sync + artwork — internet" .-> S
+  AT -. "sync + artwork — internet" .-> S
   A  -. "catalog + artwork push" .-> S
 
-  TP == "GET /files/:id (Range) — tailnet only" ==> A
-  TT == "GET /files/:id (Range) — tailnet only" ==> A
+  AP == "GET /files/:id (Range) — home LAN" ==> A
+  AT == "GET /files/:id (Range) — home LAN" ==> A
 
   classDef off fill:#fff3cd,stroke:#b8860b,color:#333
   class PC off
 ```
 
-Two transports, split by what is moving. **State and artwork** go over the ordinary
-internet to a public endpoint, behind one revocable credential per device — this has to
-work with the tailnet down, because browsing and syncing are the things that must never
-depend on it. **Video** goes over the tailnet and nowhere else: never uploaded, never
-cached in the cloud. `tailscale funnel` is never used.
+Two transports, split by what moves. **State, preferences, and artwork** go over the
+ordinary internet to a lightweight sync endpoint behind one revocable credential per
+device. **Video** moves directly over your local network when your PC is on — never
+uploaded, never cached in the cloud.
 
 ## Why this works
 
-* **Resume survives the PC being off.** A device asks the server, or its own cache.
-* **The library is browsable with the PC off.** Catalog and artwork are in the cloud, so
-  both devices draw the full library at any time. Only *downloading* needs the PC.
-* **Resume survives file churn.** Episode identity is content-derived, so maintenance
-  can rename and move every file in the library without orphaning a progress row.
-* **Deleting media is safe.** Media is a cache of the catalog. `cleanup` deletes bytes;
-  the catalog row and the watched flag stay.
-* **Offline is the normal case**, not a degraded mode. Playback writes to a Room queue
-  first and the network second.
-* **Two devices stay in step without talking to each other.** Everything either device
-  knows about the other arrives through the server's change feed.
+* **Watch seamlessly with your PC off.** All playback is local via libmpv (with full
+  styled ASS subtitle support). Your library, artwork, and resume positions are always
+  available even when your PC is powered down.
+* **Cross-device sync.** Progress, watched flags, and playback preferences (playback
+  speed, audio language, and subtitle selection) sync automatically across your phone and
+  tablet through the cloud change feed.
+* **Resume survives file churn.** Episode identity is content-derived, so renaming or
+  reorganizing files on your PC never orphans watch progress.
+* **Deleting media is safe.** Media is treated as a cache of the catalog. `cleanup`
+  deletes bytes; catalog rows and watched flags remain intact.
+* **Offline is the normal case**, not a degraded mode. Playback writes to a local Room
+  queue first and syncs whenever a network is available.
 
 ## The download window
 
-One rule, identical on both devices, with no per-show settings:
+Each device automatically keeps a configurable rolling window (default **20 unwatched
+episodes** per enabled show, adjustable in Settings) downloaded in show order. Individual
+series can also be toggled in or out of auto-sync directly from the library.
 
-> Each device keeps the **next 20 unwatched episodes of each show** downloaded, in show
-> order.
+The window is recomputed after every sync: finishing three episodes on your tablet slides
+your phone's window forward by three automatically. Watched episodes and anything outside
+the window are pruned automatically. If the target set does not fit on disk, the device
+downloads in show order as far as space allows and reports the shortfall.
 
-Recomputed after every sync, because progress from the other device changes it —
-the tablet finishing three episodes slides the phone's window forward by three without
-the phone playing anything. Anything held that falls outside the window is deleted
-automatically, which covers both a watched episode and an episode in a season the window
-has passed. If the target set does not fit, the device downloads in show order as far as
-it fits and says so, rather than filling the disk and failing part way.
-
-Transfers run in a foreground service with a notification, resume with Range requests,
-and verify every finished file's episode ID.
+Transfers run in a foreground service with a progress notification, resume cleanly with
+HTTP Range requests, and verify every completed file against its content-derived episode
+ID.
 
 ## Docs
 
@@ -102,7 +100,7 @@ and verify every finished file's episode ID.
 | [docs/alt-deploy-vps.md](docs/alt-deploy-vps.md) | running the server on a VPS instead, and migrating either way |
 | [docs/episode-id.md](docs/episode-id.md) | the exact content-hash algorithm and its test vectors |
 | [docs/maintenance.md](docs/maintenance.md) | the Claude Code pipeline and the rules its validator enforces |
-| [docs/decisions.md](docs/decisions.md) | every choice the brief left open, and the rejected alternative |
+| [docs/decisions.md](docs/decisions.md) | architectural choices and tradeoffs |
 
 ## Episode IDs, in one line
 
@@ -122,10 +120,9 @@ same committed [vectors](packages/shared/testdata/vectors.json).
 |---|---|
 | [Bun](https://bun.sh) ≥ 1.1 | server, agent |
 | ffmpeg + ffprobe | agent (inventory, frame extraction) |
-| ImageMagick 7 + a TrueType font | agent (artwork) |
-| [Claude Code](https://claude.com/claude-code) CLI, logged in | agent (`maintain`) |
-| Vercel CLI (`npx vercel`) | deploying the server |
-| Go ≥ 1.24, gomobile, Android NDK | `tsnet-android` (optional) |
+| ImageMagick 7 + a TrueType font | agent (artwork, optional) |
+| [Claude Code](https://claude.com/claude-code) CLI | agent (`maintain`, optional) |
+| Vercel CLI (`npx vercel`) | deploying the sync server |
 | Android SDK 36, JDK 17 | `android` |
 
 ### Monorepo
@@ -133,7 +130,7 @@ same committed [vectors](packages/shared/testdata/vectors.json).
 ```bash
 git clone https://github.com/mtroque/ferry && cd ferry
 bun install          # one install for shared + server + agent
-bun test             # 341 TypeScript tests
+bun test             # TypeScript tests
 ```
 
 ### server
@@ -141,19 +138,17 @@ bun test             # 341 TypeScript tests
 Full walkthrough in [docs/deploy-vercel.md](docs/deploy-vercel.md). The short version:
 
 ```bash
-# From the repo root: a CLI deploy uploads its working directory, and the function
-# needs the whole bun workspace.
 npx vercel@latest link --yes --project ferry-server
 npx vercel@latest integration add tursocloud/database \
-  --non-interactive --name ferry-db --billing-plan starter --meta region=hnd1
+  --non-interactive --name ferry-db --billing-plan starter
 npx vercel@latest deploy --prod
 
-# migrations are an explicit step, run from a laptop
+# migrations are an explicit step
 npx vercel@latest env pull .env.production.local --environment production --yes
 set -a; . ./.env.production.local; set +a
 bun run server/scripts/migrate.ts && rm .env.production.local
 
-curl -s https://ferry-server.vercel.app/health
+curl -s https://your-ferry-server.vercel.app/health
 ```
 
 To run it locally or on a VPS instead, `bun run --cwd server start` serves the same app
@@ -161,44 +156,45 @@ over `FERRY_SQLITE_PATH`; see [docs/alt-deploy-vps.md](docs/alt-deploy-vps.md).
 
 ### Credentials
 
-Three devices, three credentials, each revocable on its own. The agent's is provisioned
-directly, because minting an enrollment code itself needs an agent credential:
+Each device gets its own revocable credential. Provision the PC agent's credential first:
 
 ```bash
 # with the production environment loaded, as above
 bun run server/scripts/provision-device.ts --id pc-agent --role agent
 ```
 
-Everything after that enrolls — no token is ever typed into a phone:
+Enroll phones and tablets with a one-time code — no token is ever typed into a device:
 
 ```bash
 ferry-agent enroll --name "phone"     # prints a one-time code, e.g. 7K2M9-PQR4T
 ```
 
-In the app: **Settings → Enroll this device**. Repeat for the tablet with a fresh code.
-`ferry-agent devices` lists them; `ferry-agent devices --revoke ferry-phone` kills one
-and leaves the rest working.
+In the Android app, enter your server URL and the code on the enrollment screen. Repeat
+for additional devices with fresh codes. `ferry-agent devices` lists enrolled devices;
+`ferry-agent devices --revoke <id>` revokes one without affecting the rest.
 
 ### agent (PC)
 
 ```bash
 cp agent/config.example.json ~/.config/ferry/agent.json
-chmod 600 ~/.config/ferry/agent.json     # it holds the server token and the TMDB key
+chmod 600 ~/.config/ferry/agent.json     # holds the server token and optional TMDB key
 $EDITOR ~/.config/ferry/agent.json
 
 bun run agent/src/cli.ts status
 bun run agent/src/cli.ts scan            # push what is already in the library
-bun run agent/src/cli.ts daemon          # serve + periodic re-scan; what runs on login
-tailscale serve --bg --https 8443 http://127.0.0.1:8788
+bun run agent/src/cli.ts daemon          # serve on LAN (0.0.0.0:8788) + periodic re-scan
 ```
+
+Then in the Android app's **Settings → Media Host**, tap **Edit** and enter your PC's
+local network address (e.g. `http://192.168.1.100:8788`).
 
 Commands:
 
 ```
 ferry-agent scan                              walk the library, compute IDs, push catalog + artwork
-ferry-agent serve                             video file server (Range, /health), tailnet only
+ferry-agent serve                             local-network video file server (Range, /health)
 ferry-agent daemon [--rescan-minutes n]       serve + periodic re-scan
-ferry-agent maintain --show <name> [--rules]  the Claude Code pipeline
+ferry-agent maintain --show <name> [--rules]  optional Claude Code organization pipeline
 ferry-agent cleanup [--dry-run] [--show]      delete fully watched seasons
 ferry-agent undo <run-id>                     reverse one maintenance run
 ferry-agent runs [--prune]                    list / prune run logs
@@ -206,34 +202,6 @@ ferry-agent status                            config, reachability, index summar
 ferry-agent devices [--revoke <id>]           list or revoke device credentials
 ferry-agent enroll [--name <label>]           one-time code for a phone or tablet
 ```
-
-Exit codes: `0` success, `1` unexpected error, `2` a validated abort — nothing changed.
-
-`daemon` is what starts on login — a systemd user unit on NixOS, Task Scheduler on
-Windows; see [deploy/](deploy/). It deliberately does not run `maintain`: that command
-moves files and has a model in the loop, so it stays explicitly triggered.
-
-Per-show mode comes from a `show.json` in the show's library folder:
-
-```json
-{ "source": "local" }
-{ "source": "tmdb", "tmdbId": 1399 }
-```
-
-### tsnet-android (optional, but the point of the device setup)
-
-```bash
-export ANDROID_HOME="$HOME/Android/Sdk"
-sdkmanager --install "ndk;29.0.14206865"
-cd tsnet-android && make tools && make doctor && make aar
-```
-
-Writes `android/app/libs/tsnetferry.aar` (not committed — tens of megabytes of native
-code). Each device runs its own node under its own hostname (`ferry-phone`,
-`ferry-tablet`), set automatically from the device id at enrollment. See
-[tsnet-android/README.md](tsnet-android/README.md) for the interactive-login flow and
-the tagged-auth-key ACL snippet. On NixOS the SDK is read-only in the Nix store;
-[deploy/nixos.md](deploy/nixos.md) has the way round that.
 
 ### android
 
@@ -244,79 +212,22 @@ cd android
 ./gradlew installDebug
 ```
 
-One APK for both devices: under 600dp it is a single scrolling list, at 600dp and over a
-list-detail layout. Without the `.aar` the build still works — it compiles a stub and
-sets `BuildConfig.HAVE_TSNET = false`, so sync, browsing and playback of existing local
-copies all work and only downloads are unavailable.
+One APK for both phones and tablets: under 600dp it uses a single-pane layout with
+expandable series cards; at 600dp and over it uses a two-pane list-detail layout.
 
-See [android/README.md](android/README.md) for the toolchain pins and why each one is
-pinned.
-
-## Maintenance, without an approval step
-
-`ferry-agent maintain` runs after a torrent finishes. There is no plan for me to approve,
-because approval is not what makes it safe:
-
-```
-inventory  ──►  claude -p  ──►  validate  ──►  execute  ──►  push
-(all I/O)       (judgment)      (hard rules)   (all I/O)     (catalog + artwork)
-                                     │
-                                     └─ any violation ⇒ abort, change nothing
-```
-
-Claude is invoked with `--tools Read` and the run's scratch directory as its working
-directory, so it *cannot* move, delete or write a file — only read the inventory and the
-candidate frames and return a JSON plan. The plan is then checked against rules that are
-code, not prose: no overwrites ever, no re-encoding, nothing outside the library and
-downloads roots, no reaching into an existing season, full arc names only
-(`Post-Enies Lobby` ≠ `Enies Lobby`), unprobeable and CRC-failing files left alone,
-unselected duplicates left in place and reported, gaps or duplicate episode numbers
-abort. One retry with the violations appended, then abort.
-
-Logs, `renames.csv`, `undo.json`, `plan.json` and `inventory.json` go to the state
-directory — `~/.local/share/ferry` or `%LOCALAPPDATA%\ferry` — never into the media tree.
-`ferry-agent undo <run-id>` reverses exactly that run and never overwrites anything.
-
-Details: [docs/maintenance.md](docs/maintenance.md).
+See [android/README.md](android/README.md) for signing, ABI flags, and toolchain pins.
 
 ## Tests
 
 ```bash
-bun test                                        # 341 tests: shared, server, agent
-cd tsnet-android && go test ./...               # the proxy
-cd android && ./gradlew :app:testDebugUnitTest  # 48 tests: window, ID vectors, policy, queue
+bun test                                        # shared, server, agent
+cd android && ./gradlew :app:testDebugUnitTest  # window, ID vectors, playback policy, sync queue
 ```
-
-What they actually pin:
-
-* the episode-ID vectors, in both languages, from one committed vector file
-* the merge rules, including out-of-order, duplicate and tie cases
-* the storage layer, against the same SQL production runs, with no network
-* auth and limits: per-device credentials, roles, body and batch caps, rate limiting,
-  and **revoking one device while the other two keep working**
-* enrollment: single-use codes, expiry, races, and codes that cannot be probed
-* artwork sync end to end, including that a 1000×1500 poster really does come out under
-  its 120 KB budget and that a season poster shared by 24 episodes uploads once
-* the download-window rule, in TypeScript and Kotlin, against the same cases: mid-season,
-  the last episode of a season, no next season, the other device advancing progress, and
-  low storage
-* the plan validator, including `Post-Enies Lobby` vs `Enies Lobby`
-* a maintenance run on a temp library of real ffmpeg videos with a stubbed Claude, then
-  `undo`, asserting the tree is byte-identical again
-* `cleanup` refusing partially watched seasons, and deleting nothing when the server is
-  unreachable
-* Range handling: 206 slices that reassemble exactly, 416 past the end, 410 after
-  `cleanup` deleted a file
 
 ## Secrets
 
 Nothing in this repo contains a credential. The server stores only `sha256` of each
 device secret and never logs one; the agent's token lives in a gitignored config file;
 each device's token lives only in its own DataStore, put there by enrollment rather than
-typed. Build output, state directories, `.vercel/`, `.env*` and `*.authkey` are all
-gitignored.
-
-## Status
-
-A working system, not a finished product. The known gaps are listed at the end of
-[docs/decisions.md](docs/decisions.md).
+typed. Build output, state directories, `.vercel/`, `.env*`, and signing keystores are
+all gitignored.

@@ -67,6 +67,8 @@ export interface Inventory {
   files: InventoryFile[];
   /** TMDB search + season/episode context, `tmdb` mode only. Opaque to the validator. */
   tmdb?: unknown;
+  /** One Pace arc/episode titles from onepace.net, when available in `local` mode. Opaque to the validator. */
+  onePace?: unknown;
 }
 
 export function inventoryFileByPath(inv: Inventory, path: string): InventoryFile | undefined {

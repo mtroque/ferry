@@ -42,21 +42,35 @@ function markWatched(state: EpisodeState, at: number): EpisodeState | null {
 function markUnwatched(state: EpisodeState, at: number): EpisodeState | null {
   if (!state.watched) return null;
   if (at <= (state.watchedAt ?? -1)) return null;
-  return { ...state, watched: false, watchedAt: at };
+  return {
+    ...state,
+    positionMs: 0,
+    at: Math.max(state.at, at),
+    watched: false,
+    watchedAt: at,
+  };
 }
 
 function applyProgress(
   state: EpisodeState,
   ev: Extract<SyncEvent, { type: "progress" }>,
 ): EpisodeState | null {
-  // Last-write-wins by `at`. Equal `at` is ignored, so duplicate delivery is a no-op
-  // rather than a flap; an older event can never rewind a newer resume position.
-  if (ev.at <= state.at) return null;
+  // Stale progress from before an explicit `unwatched` reset cannot resurrect
+  // progress that the user intentionally cleared.
+  if (!state.watched && state.watchedAt !== null && ev.at <= state.watchedAt) {
+    return null;
+  }
+  // Furthest position wins: always keep the latest point in the episode so a stale
+  // device (e.g. a tablet unlocked later on an earlier timestamp) can never rewind
+  // progress made on another device. First progress event (`state.at === -1`) always applies.
+  if (state.at !== -1 && ev.positionMs <= state.positionMs) {
+    return null;
+  }
   let next: EpisodeState = {
     ...state,
     positionMs: ev.positionMs,
     durationMs: ev.durationMs,
-    at: ev.at,
+    at: Math.max(state.at, ev.at),
   };
   if (crossesWatchedThreshold(ev.positionMs, ev.durationMs)) {
     next = markWatched(next, ev.at) ?? next;

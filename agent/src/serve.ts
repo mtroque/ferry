@@ -31,7 +31,7 @@ import {
 } from "./library.js";
 import type { Logger } from "./log.js";
 
-export const AGENT_VERSION = "0.1.0";
+export const AGENT_VERSION = "1.2.0";
 
 const CONTENT_TYPES: Record<string, string> = {
   ".mkv": "video/x-matroska",
@@ -223,7 +223,7 @@ export async function startServer(config: AgentConfig, log: Logger): Promise<Ser
 
   log.info(`serving ${index.size} episodes on http://${config.serve.host}:${config.serve.port}`);
   log.info(
-    `publish it on the tailnet with: tailscale serve --bg --https 8443 http://127.0.0.1:${config.serve.port}`,
+    `point your Android devices' Media Host URL at http://<this-pc-lan-ip>:${config.serve.port}`,
   );
 
   return { index, stop: () => void server.stop(true) };

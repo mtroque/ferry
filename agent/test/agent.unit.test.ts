@@ -382,7 +382,7 @@ describe("config validation", () => {
   test("defaults are the documented ones", () => {
     const config = parseAgentConfig({ ...base, stateDir: "/var/ferry" }, "t");
     expect(config.server.url).toBe("https://ferry-server.vercel.app");
-    expect(config.serve).toEqual({ host: "127.0.0.1", port: 8788 });
+    expect(config.serve).toEqual({ host: "0.0.0.0", port: 8788 });
     expect(config.keepRuns).toBe(30);
     expect(config.claudePath).toBe("claude");
     expect(config.tmdbApiKey).toBe("");

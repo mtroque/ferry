@@ -9,28 +9,17 @@ plugins {
 }
 
 /**
- * The tsnet .aar is built by ../../tsnet-android (`make aar`) and is not committed —
- * it is tens of megabytes of per-architecture native code.
- *
- * When it is absent the build falls back to a source stub that compiles but throws at
- * runtime, so the app can be built and run against a direct LAN/tailnet address before
- * anyone has installed an NDK. FerryHttp is an interface precisely so that works.
- */
-val tsnetAar = file("libs/tsnetferry.aar")
-val haveTsnet = tsnetAar.exists()
-
-/**
  * Release signing.
  *
  * Credentials come from `android/keystore.properties` or the matching environment
  * variables, never from this repo - both the file and the keystore it points at are
  * gitignored. See docs/decisions.md.
  *
- * Absent credentials fall back to an unsigned release rather than failing the build,
- * the same way a missing tsnet `.aar` falls back to a stub: a fresh clone should still
- * be able to run `assembleDebug` and the test suite without being handed a signing key
- * first. `assembleRelease` then produces `app-release-unsigned.apk`, which Android will
- * refuse to install - deliberately obvious rather than silently unsigned.
+ * Absent credentials fall back to an unsigned release rather than failing the build:
+ * a fresh clone should still be able to run `assembleDebug` and the test suite without
+ * being handed a signing key first. `assembleRelease` then produces
+ * `app-release-unsigned.apk`, which Android will refuse to install - deliberately
+ * obvious rather than silently unsigned.
  */
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
@@ -62,23 +51,18 @@ android {
         // libmpv 1.1.0 declares minSdk 26.
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 8
+        versionName = "1.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        buildConfigField("boolean", "HAVE_TSNET", haveTsnet.toString())
 
         /**
          * Ship one ABI.
          *
-         * libmpv and `libgojni.so` together are ~55 MB *per architecture*, so carrying
-         * all four put both APKs at ~145 MB when only one slice of it can ever execute
-         * on a given device. arm64-v8a covers every Android device worth installing
-         * this on; armeabi-v7a is 32-bit hardware that predates the phone and the
-         * tablet, and x86/x86_64 is emulators.
+         * libmpv is ~35 MB *per architecture*, so carrying all four bloats the APK
+         * when only one slice can execute on a given device. arm64-v8a covers modern
+         * Android devices; x86_64 is for emulators.
          *
-         * Overridable rather than hardcoded, because an emulator build is otherwise a
-         * code edit:
+         * Overridable rather than hardcoded:
          *
          *     ./gradlew assembleDebug -PferryAbis=x86_64
          *     ./gradlew assembleDebug -PferryAbis=arm64-v8a,x86_64
@@ -90,13 +74,6 @@ android {
                     .map { it.trim() }
                     .filter { it.isNotEmpty() },
             )
-        }
-    }
-
-    sourceSets {
-        getByName("main") {
-            // Only compiled when the real .aar is missing.
-            if (!haveTsnet) java.srcDir("src/tsnetStub/java")
         }
     }
 
@@ -247,6 +224,22 @@ fun registerApkSync(variant: String) {
                     if (skipped) "[apk-sync] already up to date: ferry-$versionName-$variant.apk"
                     else "[apk-sync] uploaded ferry-$versionName-$variant.apk",
                 )
+                // Remove any older APKs in the remote folder so only the latest remains.
+                val fileName = "ferry-$versionName-$variant.apk"
+                val cleanup = ProcessBuilder(
+                    "rclone", "delete", apkRemote,
+                    "--filter", "- $fileName",
+                    "--filter", "+ *.apk",
+                    "--filter", "- *",
+                ).redirectErrorStream(true).start()
+                val cleanupOut = cleanup.inputStream.bufferedReader().readText().trim()
+                val cleanupCode = cleanup.waitFor()
+                if (cleanupCode != 0) {
+                    logger.warn(
+                        "[apk-sync] WARNING: cleanup of old APKs failed (rclone exit $cleanupCode).\n" +
+                            cleanupOut.prependIndent("  "),
+                    )
+                }
             } else {
                 // Deliberately not a build failure: see the comment above.
                 logger.warn(
@@ -293,8 +286,6 @@ dependencies {
 
     // Styled ASS subtitles are the reason this app does not use ExoPlayer.
     implementation(libs.libmpv)
-
-    if (haveTsnet) implementation(files("libs/tsnetferry.aar"))
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

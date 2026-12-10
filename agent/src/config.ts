@@ -140,7 +140,7 @@ export function parseAgentConfig(raw: unknown, source: string): AgentConfig {
     magickPath: typeof o.magickPath === "string" && o.magickPath.length > 0 ? o.magickPath : "magick",
     fontPath: typeof o.fontPath === "string" ? o.fontPath : "",
     serve: {
-      host: typeof serve.host === "string" && serve.host.length > 0 ? serve.host : "127.0.0.1",
+      host: typeof serve.host === "string" && serve.host.length > 0 ? serve.host : "0.0.0.0",
       port: typeof serve.port === "number" && Number.isInteger(serve.port) ? serve.port : 8788,
     },
     keepRuns: typeof o.keepRuns === "number" && Number.isInteger(o.keepRuns) && o.keepRuns > 0 ? o.keepRuns : 30,
