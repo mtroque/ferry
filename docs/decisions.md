@@ -472,22 +472,12 @@ otherwise indistinguishable from a good file until playback fails.
 **Resume 3 s before the saved position**, save every 10 s and on pause/background/exit,
 mark watched at the shared 90% threshold. As specified.
 
-**Routing is per host, not per setting.** An OkHttp `ProxySelector` sends agent-host
-requests through the tsnet proxy and everything else straight out. The old "route
-everything through tsnet" switch is gone: with state in the cloud and video on the
-tailnet, a single global toggle can only ever be wrong for one of them, and the way it
-would be wrong is that sync stops working whenever the tailnet is down — which is the
-property the whole move exists to protect.
-
-**An agent request with no tailnet fails against a closed local port.** Not `NO_PROXY`.
-A tailnet name can resolve publicly, so falling back to a direct connection could send
-a request for my media server out over the ordinary internet. Failing instantly and
-locally is safe, and is indistinguishable to the caller from "the PC is off", which the
-app already handles everywhere.
-
-**tsnet starts on demand and stops afterwards.** Only a download check brings it up — a
-button in the app, or the periodic WorkManager check. Browsing and syncing never do, so
-the node is off the battery budget except when it is actually earning its place.
+**Direct home-LAN downloads instead of an embedded VPN/overlay.** Earlier revisions
+embedded a Go/gomobile overlay node inside the APK so devices could pull video remotely,
+which added ~20 MB of native Go code, NDK build friction, extra battery/proxy complexity,
+and a second auth step. In practice, rolling downloads happen at home on Wi-Fi while the
+PC is on, and cloud sync works from anywhere — so the app now talks directly to the PC
+agent over the home LAN (`0.0.0.0:8788`), dropping the Go bridge entirely.
 
 **One rule for the download window, mirrored in Kotlin and tested twice.** The target
 set is the next 20 unwatched episodes of each show in show order, recomputed after every
@@ -565,7 +555,7 @@ Rejected: a keystore in the repo (obvious), and `~/.android/debug.keystore` (sha
 every other project, and regenerated without warning).
 
 **Missing signing credentials fall back to an unsigned release rather than failing.**
-The same shape as the missing tsnet `.aar`: a fresh clone should be able to run
+A fresh clone should be able to run `./gradlew test` without any prebuilt binary artifact.
 `assembleDebug` and the tests without being handed a signing key first.
 `assembleRelease` then produces `app-release-unsigned.apk`, which Android refuses to
 install - obvious rather than silently unsigned. The guard checks every credential *and*
@@ -605,22 +595,9 @@ left in place WorkManager initialises itself first and that Configuration is sil
 ignored. `lintVitalRelease` fails the build over it, which is how it was caught - the
 debug build had been hiding it, because `lintVital` only runs for release.
 
-## tsnet-android
-
-**A local HTTP proxy, not SOCKS5.** `OkHttp` speaks HTTP proxying natively (`CONNECT`
-plus absolute-URI), so the app needs no SOCKS library and the Go side is one
-`http.Server` over `tsnet`'s dialer.
-
-**Go API is `Start/Status/Stop` with string-and-error signatures only**, because that is
-what `gomobile bind` can export without wrappers.
-
-**Interactive login surfaces the auth URL.** `Start` with an empty auth key returns the
-login URL through `Status()`, so the app can open a browser. A tagged auth key plus ACL
-snippet is documented as the unattended alternative.
-
 ## Repo
 
-**Bun workspaces for the TS parts; Go and Android stay independent.** One `bun install`
+**Bun workspaces for the TS parts; Android stays independent.** One `bun install`
 at the root, and `shared` is consumed as source — no build step, so the agent and server
 always run the same code the tests ran.
 
@@ -644,8 +621,6 @@ Named here rather than left as a surprise:
 * **No Android UI tests and no instrumented tests.** The unit tests cover the ID
   vectors, the playback policy and the Room queue; the Compose screens are only
   verified by compiling.
-* **`tsnet` itself is untested here.** The proxy is tested against a local server; the
-  tailnet path needs a real tailnet, and so does the per-host routing.
 * **The agent does not watch the downloads folder.** `maintain` is triggered, never
   automatic — deliberately, but it means a forgotten trigger means a messy folder. The
   daemon re-scans the *library*, not downloads.

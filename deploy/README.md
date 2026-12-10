@@ -10,7 +10,6 @@ or the VPS alternative.
 | `ferry-agent-maintain.service` | PC, optional oneshot |
 | `ferry-agent-cleanup.{service,timer}` | PC, weekly cleanup |
 | `ferry-server.service` | only for the VPS alternative, `/etc/systemd/system/` |
-| `tailscale-serve.md` | the `tailscale serve` recipe for the PC |
 | `nixos.md` | NixOS specifics, including the Android NDK problem |
 
 ## PC
@@ -26,12 +25,11 @@ bun run agent/src/cli.ts scan               # push what is already there
 
 cp deploy/ferry-agent-daemon.service ~/.config/systemd/user/
 systemctl --user enable --now ferry-agent-daemon
-tailscale serve --bg --https 8443 http://127.0.0.1:8788
 ```
 
-`daemon` replaced the old `ferry-agent-serve` unit: it runs the same tailnet-only file
-server plus a re-scan every few hours, because the two were always wanted together and
-the scan was always the one forgotten.
+`daemon` replaced the old `ferry-agent-serve` unit: it runs the same home-LAN file
+server (`0.0.0.0:8788`) plus a re-scan every few hours, because the two were always
+wanted together and the scan was always the one forgotten.
 
 On Windows the equivalent is Task Scheduler, *At log on*:
 

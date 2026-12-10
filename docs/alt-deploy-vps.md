@@ -12,10 +12,9 @@ than something to find out later.
 ## When this is the better choice
 
 * Turso's free tier stops being enough, or you want the database on a disk you own.
-* You want state on the tailnet too, so nothing is on the public internet at all. In
-  that case the hardening the Vercel deployment needs — rate limits, body caps, per-device
-  credentials — is all still there and still active; it just has a second wall in front
-  of it.
+* You want full control over hosting and TLS termination on a VPS you own. All of the
+  hardening the Vercel deployment needs — rate limits, body caps, per-device credentials
+  — is still active.
 * Vercel's 4.5 MB response cap is in the way. Note the protocol does not *depend* on
   this deployment lifting it: the feed is paged either way, so clients are identical.
 
@@ -26,7 +25,7 @@ than something to find out later.
 | Entry | `server/src/index.ts`, default-exports the app | `server/src/standalone.ts`, calls `Bun.serve` |
 | Storage | Turso (`FERRY_DB_URL`) | a SQLite file (`FERRY_SQLITE_PATH`) |
 | Migrations | explicit step, run from a laptop | run automatically at startup |
-| Exposure | public, behind per-device credentials | `127.0.0.1` + `tailscale serve` |
+| Exposure | public, behind per-device credentials | `127.0.0.1` + TLS reverse proxy (Caddy / nginx) |
 
 Nothing else changes. The schema, the merge rules, the change feed, the credentials and
 the artwork endpoints are the same code.
@@ -55,10 +54,9 @@ FERRY_PORT=8787
 ENV
 sudo chmod 600 /etc/ferry/server.env
 
-# 5. service + tailnet
+# 5. service
 sudo cp deploy/ferry-server.service /etc/systemd/system/
 sudo systemctl enable --now ferry-server
-sudo tailscale serve --bg --https 443 http://127.0.0.1:8787
 
 curl -s http://127.0.0.1:8787/health
 ```
@@ -80,27 +78,11 @@ sudo -u ferry env FERRY_SQLITE_PATH=/var/lib/ferry/ferry.sqlite \
 Then enroll the phone and the tablet with `ferry-agent enroll` exactly as documented in
 [deploy-vercel.md](./deploy-vercel.md#5-credentials).
 
-## Publishing on the tailnet
+## Publishing behind HTTPS
 
-```bash
-sudo tailscale serve --bg --https 443 http://127.0.0.1:8787
-sudo tailscale serve status
-```
-
-The devices' server URL is then `https://ferry-vps.<tailnet>.ts.net`.
-
-**This changes the Android routing.** The app routes per host: agent traffic through the
-tsnet proxy, everything else direct. With the server on the tailnet too, its host also
-has to go through the proxy — and then sync stops working whenever tsnet is down, which
-is the property the Vercel deployment exists to preserve. If you take this route,
-either:
-
-* accept that sync needs the tailnet (simplest, and fine if the devices are always
-  logged in); or
-* expose the server with a real certificate on a public hostname and keep video on the
-  tailnet, which is the Vercel arrangement with a different host.
-
-`tailscale funnel` is never used for either the server or the agent.
+Put a TLS reverse proxy (e.g. Caddy or nginx) in front of `127.0.0.1:8787` so devices
+reach the sync endpoint over HTTPS on your own domain. Video still moves directly over
+your home LAN and never touches the VPS.
 
 ## Backups
 

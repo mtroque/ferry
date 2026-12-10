@@ -3,7 +3,7 @@
 ferry is a personal, offline-first media system built around one idea:
 
 > **State lives in the cloud. Media lives on a PC that is usually off, and moves only
-> over the tailnet.**
+> over the home LAN.**
 
 Everything else follows from that split. Jellyfin couples the two: the catalog, the
 playback state and the files all live in the same process on the same machine, so when
@@ -36,7 +36,6 @@ The workflow ferry is designed for:
 | `server` | Vercel Function (`hnd1`) + Turso | catalog rows, playback progress, watched flags, device credentials, artwork bytes, change feed | touch video, transcode, stream |
 | `agent` | the PC (Windows + NixOS) | the media library on disk, video serving, maintenance, cleanup | store playback state |
 | `android` | phone **and** tablet | local downloads, playback, offline event queue | depend on the PC being on to browse |
-| `tsnet-android` | inside the APK | tailnet membership + a local proxy | anything else |
 
 ```mermaid
 flowchart LR
@@ -47,7 +46,7 @@ flowchart LR
   end
 
   subgraph PC["PC — on only when I use it"]
-    A["agent<br/>Bun CLI + file server"]
+    A["agent<br/>Bun CLI + LAN file server"]
     L[("media library<br/>+ NFOs + artwork")]
     ST[("state dir<br/>runs/ logs/ scratch/")]
     CC["claude -p<br/>(read-only tools)"]
@@ -58,22 +57,17 @@ flowchart LR
     A --- FF
   end
 
-  subgraph Phone["ferry-phone"]
-    TP["tsnet node"]
-    AP["android app"]
-  end
-
-  subgraph Tablet["ferry-tablet"]
-    TT["tsnet node"]
-    AT["android app"]
+  subgraph Devices["Android devices"]
+    AP["ferry-phone"]
+    AT["ferry-tablet"]
   end
 
   AP -. "POST /sync, GET /artwork — public internet" .-> S
   AT -. "POST /sync, GET /artwork — public internet" .-> S
   A  -. "catalog + artwork push, feed drain" .-> S
 
-  TP == "GET /files/:id (Range) — tailnet only" ==> A
-  TT == "GET /files/:id (Range) — tailnet only" ==> A
+  AP == "GET /files/:id (Range) — home LAN" ==> A
+  AT == "GET /files/:id (Range) — home LAN" ==> A
 
   classDef off fill:#fff3cd,stroke:#b8860b
   class PC off
@@ -82,11 +76,11 @@ flowchart LR
 Two transports, split by what is moving:
 
 * **State and artwork** go over the ordinary internet to a public endpoint, protected by
-  per-device credentials (see [Security](#security-on-a-public-endpoint)). This has to
-  work with the tailnet down, because browsing and syncing are the things that must
-  never depend on it.
-* **Video** goes over the tailnet and nowhere else. It is never uploaded, never cached
-  in the cloud, and never leaves the PC except to a device on the tailnet.
+  per-device credentials (see [Security](#security-on-a-public-endpoint)). Browsing and
+  syncing work from anywhere, even when the PC is off.
+* **Video** goes directly over the home LAN and nowhere else. It is never uploaded,
+  never cached in the cloud, and never leaves the PC except to a device on the local
+  network.
 
 ## Why this split works
 
@@ -154,8 +148,7 @@ quietly hold different episodes.
 
 ## Security on a public endpoint
 
-The tailnet used to be the outer wall. For state it no longer is, so the server stands
-on its own:
+Because the sync server is reachable on the public internet, it stands on its own:
 
 * **One credential per device.** The agent, the phone and the tablet each have their
   own `<deviceId>.<secret>`, with a role. Any one can be revoked without touching the
@@ -172,26 +165,17 @@ on its own:
   front of the application-level one; the agent and both apps send
   `x-vercel-protection-bypass` when configured. See [deploy-vercel.md](./deploy-vercel.md).
 
-Video needs none of this, because it never leaves the tailnet.
+Video needs none of this, because it never leaves the home LAN.
 
 ## Networking
 
-* The PC runs ordinary Tailscale. `ferry-agent serve` binds `127.0.0.1` and is published
-  on the tailnet with `tailscale serve`. It never binds a public interface, and
-  `tailscale funnel` is never used.
-* Neither device has the Tailscale app. Each APK embeds its own `tsnet` node
-  ([tsnet-android](../tsnet-android)) with its own hostname — `ferry-phone`,
-  `ferry-tablet` — which joins the tailnet itself and exposes an HTTP proxy on
-  `127.0.0.1`.
-* The app routes **per host**: an OkHttp `ProxySelector` sends agent-host requests
-  through the tsnet proxy and everything else straight out. There is no "use tsnet"
-  toggle to get wrong.
-* tsnet is started **only when something needs the PC** — a download check while the app
-  is open, or the periodic WorkManager check — and stopped afterwards, so browsing and
-  syncing cost no battery.
-* When the agent host is wanted but the node is not up, the request fails against a
-  closed local port rather than falling back to a direct connection. A tailnet name can
-  resolve publicly, and leaking that request would be worse than failing.
+* `ferry-agent daemon` (or `serve`) binds `0.0.0.0:8788` on the PC's local network.
+  It is never exposed to the public internet.
+* On Android, **Settings → Media Host** points directly at the PC's LAN address (e.g.
+  `http://192.168.1.100:8788`).
+* When the PC is off or the device is away from home, `GET /health` times out cleanly
+  and the app treats the PC as unreachable — browsing, playback, and cloud sync all
+  keep working uninterrupted.
 
 ## Process boundaries in maintenance
 
@@ -249,8 +233,7 @@ server/            Hono app + storage interface. Turso in production, SQLite in 
 agent/             Bun CLI: scan, serve, daemon, maintain, cleanup, undo, devices, enroll
 agent/claude/      skill + prompt templates for `claude -p`
 android/           Kotlin, Compose, Room, WorkManager, libmpv. One APK, both devices.
-tsnet-android/     Go + gomobile: tsnet node and local proxy
-deploy/            systemd units and `tailscale serve` recipes for the PC
+deploy/            systemd units and NixOS notes for the PC
 docs/              this, the sync protocol, deployment, decisions
 ```
 

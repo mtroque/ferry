@@ -7,8 +7,8 @@ Tokyo rather than Singapore because the function and the database have to be in 
 *same* region, and Turso's Marketplace does not offer Singapore — see
 [Why the function is in `hnd1`](#why-the-function-is-in-hnd1-not-sin1).
 
-Nothing here touches video. Video only ever moves from the PC to a device over the
-tailnet; see [architecture.md](./architecture.md).
+Nothing here touches video. Video only ever moves from the PC to a device over your
+home LAN; see [architecture.md](./architecture.md).
 
 ## Prerequisites
 
@@ -176,8 +176,7 @@ ferry-agent enroll --name "phone"
 
 In the app: **Settings → Enroll this device**, enter the server URL and the code, and
 confirm the device id (`ferry-phone` or `ferry-tablet`). The app picks up its own
-credential and sets its tailnet hostname to match. Repeat for the other device with a
-fresh code.
+credential automatically. Repeat for the other device with a fresh code.
 
 Afterwards:
 

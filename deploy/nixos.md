@@ -14,8 +14,6 @@ environment.systemPackages = with pkgs; [
   fontconfig     # so ImageMagick can find a font at all (see below)
   dejavu_fonts   # something for it to find
 ];
-
-services.tailscale.enable = true;
 ```
 
 **The font matters.** ImageMagick on NixOS has no usable default font and fails with
@@ -34,7 +32,7 @@ rendering degrades to a logged warning. To pin a specific font instead:
 systemd.user.services.ferry-agent-daemon = {
   description = "ferry agent (file server + periodic re-scan)";
   wantedBy = [ "default.target" ];
-  after = [ "network-online.target" "tailscaled.service" ];
+  after = [ "network-online.target" ];
   environment.FERRY_AGENT_CONFIG = "%h/.config/ferry/agent.json";
   serviceConfig = {
     ExecStart = "${pkgs.bun}/bin/bun run %h/src/ferry/agent/src/cli.ts daemon";

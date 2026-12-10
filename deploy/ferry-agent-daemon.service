@@ -2,7 +2,7 @@
 #
 #   systemctl --user enable --now ferry-agent-daemon
 #
-# This replaced ferry-agent-serve. `daemon` runs the same tailnet-only file server plus
+# This replaced ferry-agent-serve. `daemon` runs the same home-LAN file server plus
 # a periodic re-scan, so a torrent that was filed while the PC was off still reaches the
 # catalog without me remembering to run `scan`.
 #
@@ -15,7 +15,7 @@
 [Unit]
 Description=ferry agent (file server + periodic re-scan)
 Documentation=https://github.com/mtroque/ferry
-After=network-online.target tailscaled.service
+After=network-online.target
 Wants=network-online.target
 
 [Service]

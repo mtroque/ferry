@@ -2,9 +2,8 @@
  * `ferry-agent serve` - the file server the devices download from.
  *
  * This is the only component that streams bytes, and it only runs while the PC is on.
- * `GET /health` is how a device decides whether there is any point starting its tsnet
- * node. It stays tailnet-only: video never goes near the internet, and this process
- * never binds a public interface.
+ * `GET /health` is how a device checks whether the PC is reachable on the home LAN.
+ * Video never goes near the internet or cloud storage.
  *
  * It serves video and nothing else now. Artwork used to be served from here, which
  * meant the library looked empty whenever the PC was off; artwork lives on the server

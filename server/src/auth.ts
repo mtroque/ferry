@@ -2,7 +2,7 @@
  * Authentication for a public endpoint.
  *
  * The VPS version compared a presented bearer token against a list in a config file.
- * That was adequate behind a tailnet and is not adequate on the open internet, so:
+ * That was adequate behind a private network and is not adequate on the open internet, so:
  *
  *   * **one credential per device.** The agent, the phone and the tablet each have
  *     their own, so any one can be revoked without touching the others.

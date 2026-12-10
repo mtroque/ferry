@@ -8,12 +8,12 @@
 #   sudo install -m 600 -o ferry -g ferry server.env /etc/ferry/server.env
 #   sudo systemctl enable --now ferry-server
 #
-# It binds 127.0.0.1 only; `tailscale serve` publishes it on the tailnet.
+# It binds 127.0.0.1 only; put a TLS reverse proxy (Caddy, nginx, etc.) in front of it.
 
 [Unit]
 Description=ferry state server
 Documentation=https://github.com/mtroque/ferry
-After=network-online.target tailscaled.service
+After=network-online.target
 Wants=network-online.target
 
 [Service]

@@ -316,7 +316,7 @@ async function main(argv: string[]): Promise<number> {
           `server:        ${config.server.url} (${reachable ? "reachable" : "UNREACHABLE"})`,
           `device id:     ${config.deviceId}`,
           `protection:    ${config.server.protectionBypass.length > 0 ? "bypass header set" : "none"}`,
-          `serve on:      http://${config.serve.host}:${config.serve.port} (tailnet only)`,
+          `serve on:      http://${config.serve.host}:${config.serve.port} (home LAN)`,
           `daemon rescan: ${config.daemon.rescanMinutes > 0 ? `${config.daemon.rescanMinutes} min` : "disabled"}`,
           `index:         ${index ? `${index.entries.length} episode(s), built ${new Date(index.builtAt).toISOString()}` : "not built yet (run scan)"}`,
           `tmdb key:      ${config.tmdbApiKey.length > 0 ? "set" : "not set (tmdb mode disabled)"}`,
