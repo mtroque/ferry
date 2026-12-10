@@ -3,14 +3,13 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- a ferry: hull plus a wake -->
+    <!-- Play-button sail & crescent hull ferry mark (adaptive icon safe zone: 21..87) -->
+    <!-- Periwinkle play-button sail -->
     <path
-        android:fillColor="#E8EAED"
-        android:pathData="M30,52h48l-6,16H36z" />
+        android:fillColor="#8FA7FF"
+        android:pathData="M44.00,36.48 A2.88,2.88 0 0,1 48.30,33.98 L67.34,44.80 A2.88,2.88 0 0,1 67.34,49.80 L48.30,60.62 A2.88,2.88 0 0,1 44.00,58.12 Z" />
+    <!-- White crescent hull -->
     <path
-        android:fillColor="#E8EAED"
-        android:pathData="M48,36h16v12h-16z" />
-    <path
-        android:fillColor="#5F9EA0"
-        android:pathData="M26,72h56v4h-56z" />
+        android:fillColor="#FFFFFF"
+        android:pathData="M28.40,60.40 Q54.00,74.40 79.60,60.40 C80.08,60.16 80.40,60.64 80.08,61.12 C71.60,78.64 36.40,78.64 27.92,61.12 C27.60,60.64 27.92,60.16 28.40,60.40 Z" />
 </vector>
