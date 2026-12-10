@@ -18,7 +18,6 @@
  */
 import { Hono } from "hono";
 import { stat } from "node:fs/promises";
-import { join } from "node:path";
 import { isEpisodeId } from "@ferry/shared";
 import type { AgentConfig } from "./config.js";
 import {
@@ -30,6 +29,7 @@ import {
   type LibraryIndex,
 } from "./library.js";
 import type { Logger } from "./log.js";
+import { statePaths } from "./paths.js";
 
 export const AGENT_VERSION = "1.2.0";
 
@@ -86,6 +86,7 @@ export function parseRange(header: string | undefined, size: number): ParsedRang
 export class ServeIndex {
   private entries = new Map<string, LibraryEntry>();
   private builtAt = 0;
+  private indexMtimeMs = 0;
 
   constructor(private readonly config: AgentConfig, private readonly log: Logger) {}
 
@@ -93,6 +94,7 @@ export class ServeIndex {
     const existing = await loadIndex(this.config.stateDir);
     if (existing) {
       this.apply(existing);
+      this.indexMtimeMs = await this.readIndexMtime();
       this.log.info(`loaded index: ${this.entries.size} episodes (built ${new Date(existing.builtAt).toISOString()})`);
       return;
     }
@@ -104,7 +106,35 @@ export class ServeIndex {
     const { index } = await buildIndex(this.config, { probe: false });
     await saveIndex(this.config.stateDir, index);
     this.apply(index);
+    this.indexMtimeMs = await this.readIndexMtime();
     return this.entries.size;
+  }
+
+  /**
+   * Reload `index.json` if another CLI process (`scan`, `maintain`, `cleanup`) updated
+   * it on disk since we last loaded it. Cheap when unchanged (one `stat` call) so the
+   * long-running daemon never serves stale paths for hours after a rename or import.
+   */
+  async reloadIfChanged(): Promise<boolean> {
+    const mtimeMs = await this.readIndexMtime();
+    if (mtimeMs === 0 || mtimeMs === this.indexMtimeMs) return false;
+
+    const disk = await loadIndex(this.config.stateDir);
+    if (!disk) return false;
+    this.indexMtimeMs = mtimeMs;
+    if (disk.builtAt === this.builtAt) return false;
+
+    this.apply(disk);
+    this.log.info(`reloaded index from disk: ${this.entries.size} episodes (built ${new Date(disk.builtAt).toISOString()})`);
+    return true;
+  }
+
+  private async readIndexMtime(): Promise<number> {
+    try {
+      return (await stat(statePaths(this.config.stateDir).indexFile)).mtimeMs;
+    } catch {
+      return 0;
+    }
   }
 
   private apply(index: LibraryIndex): void {
@@ -129,30 +159,50 @@ export function createServeApp(config: AgentConfig, index: ServeIndex, log: Logg
   const app = new Hono();
 
   // The phone polls this to decide whether the PC is on. Unauthenticated and cheap.
-  app.get("/health", (c) =>
-    c.json({
+  app.get("/health", async (c) => {
+    await index.reloadIfChanged();
+    return c.json({
       ok: true as const,
       service: "ferry-agent",
       version: AGENT_VERSION,
       time: Date.now(),
       episodes: index.size,
       indexBuiltAt: index.age,
-    }),
-  );
+    });
+  });
 
   app.get("/files/:episodeId", async (c) => {
     const episodeId = c.req.param("episodeId");
     if (!isEpisodeId(episodeId)) return c.json({ error: "invalid_episode_id" }, 400);
 
-    const entry = index.get(episodeId);
-    if (!entry) return c.json({ error: "unknown_episode" }, 404);
+    let entry = index.get(episodeId);
+    if (!entry) {
+      await index.reloadIfChanged();
+      entry = index.get(episodeId);
+      if (!entry) return c.json({ error: "unknown_episode" }, 404);
+    }
 
     let info;
     try {
       info = await stat(entry.path);
     } catch {
-      // The index is a cache; the file may have been deleted by `cleanup` since.
-      return c.json({ error: "file_missing", detail: "re-run scan" }, 410);
+      // A separate `scan` or `maintain` process may have renamed this file and updated
+      // `index.json` on disk; reload once before treating it as missing.
+      if (await index.reloadIfChanged()) {
+        const refreshed = index.get(episodeId);
+        if (refreshed && refreshed.path !== entry.path) {
+          entry = refreshed;
+          try {
+            info = await stat(entry.path);
+          } catch {
+            // Still missing on disk; fall through to 410.
+          }
+        }
+      }
+      if (!info) {
+        // The index is a cache; the file may have been deleted by `cleanup` since.
+        return c.json({ error: "file_missing", detail: "re-run scan" }, 410);
+      }
     }
 
     const range = parseRange(c.req.header("range"), info.size);

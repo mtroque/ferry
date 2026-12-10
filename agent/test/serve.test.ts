@@ -111,6 +111,33 @@ describe("GET /files/:episodeId", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("x-ferry-episode-id")).toBe(episodeId);
   });
+
+  test("auto-reloads index.json from disk after a separate scan renames a file", async () => {
+    const renamed = join(env.library, "One Pace", "Season 01", "One Pace - S01E01 - Updated Title.mkv");
+    await rename(videoPath, renamed);
+    // Ensure index.json gets a distinct timestamp even on fast filesystems.
+    await new Promise((r) => setTimeout(r, 15));
+    await scan(env.config, log(), { register: false });
+
+    const res = await app.request(`/files/${episodeId}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-ferry-episode-id")).toBe(episodeId);
+  });
+
+  test("auto-reloads index.json from disk when a separate scan adds a new episode", async () => {
+    const addedPath = join(env.library, "One Pace", "Season 01", "One Pace - S01E02 - Romance Dawn 02.mkv");
+    await makeVideo(addedPath, 1);
+    const addedId = await episodeIdOfFile(addedPath);
+    await new Promise((r) => setTimeout(r, 15));
+    await scan(env.config, log(), { register: false });
+
+    const res = await app.request(`/files/${addedId}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-ferry-episode-id")).toBe(addedId);
+
+    const health = (await (await app.request("/health")).json()) as { episodes: number };
+    expect(health.episodes).toBe(2);
+  });
 });
 
 describe("artwork is not served from the PC any more", () => {
