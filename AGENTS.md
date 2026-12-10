@@ -80,9 +80,6 @@ If `server/src/storage/schema.ts` or server routes change:
 
 ## Local NixOS environment gotchas
 
-- This machine runs **NixOS**. Do not assume non-standard binaries or Python packages exist globally:
-  - `python3` does **not** have `PIL`/`Pillow` or `numpy` installed; use `magick` (ImageMagick), `ffmpeg`, or `bun` for image/media inspection or generation.
-  - `openssl` may not be on `PATH`.
 - `ANDROID_HOME` / `ANDROID_SDK_ROOT` points to a read-only Nix store path (`/nix/store/...-androidsdk/libexec/android-sdk`). `adb`, `avdmanager`, `emulator`, and `/dev/kvm` are available for local emulator testing (`-PferryAbis=x86_64`).
 - Avoid embedding raw control characters in shell commands (Claude Code's tool validator rejects them).
 - `ferry-agent` with no subcommand prints usage and exits with code `1`; pass `ferry-agent help` or `--help` for exit code `0`.
