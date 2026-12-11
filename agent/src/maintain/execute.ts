@@ -17,12 +17,11 @@ import {
   type PlannedTarget,
 } from "@ferry/shared";
 import type { AgentConfig } from "../config.js";
+import { exists, toPosix } from "../fs-utils.js";
 import type { Logger } from "../log.js";
 import type { RunPaths } from "../paths.js";
 import { renderSeasonArtwork } from "./artwork.js";
 import { episodeNfo, seasonNfo } from "./nfo.js";
-
-const toPosix = (p: string) => p.replace(/\\/g, "/");
 
 export interface UndoMove {
   from: string;
@@ -46,15 +45,6 @@ export class RunAbort extends Error {
   constructor(message: string) {
     super(message);
     this.name = "RunAbort";
-  }
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
   }
 }
 

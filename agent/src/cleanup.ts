@@ -10,12 +10,12 @@ import { readdir, rm, rmdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { EpisodeState } from "@ferry/shared";
 import type { AgentConfig } from "./config.js";
+import { toPosix } from "./fs-utils.js";
 import { buildIndex, isVideo, saveIndex, walkFiles, type LibraryEntry } from "./library.js";
 import type { Logger } from "./log.js";
 import { clientFor } from "./scan.js";
 import { FerryServerClient } from "./server-client.js";
 
-const toPosix = (p: string) => p.replace(/\\/g, "/");
 const GIB = 1024 * 1024 * 1024;
 
 export interface SeasonGroup {

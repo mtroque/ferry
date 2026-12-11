@@ -5,7 +5,7 @@
  * output, a computed CRC32, a content hash, an extracted frame. Claude gets judgment
  * over this data and no way to acquire more of it.
  */
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import {
   episodeIdOfFile,
@@ -17,6 +17,7 @@ import {
 import type { AgentConfig } from "../config.js";
 import { crc32OfFile, crcFromFilename } from "../crc32.js";
 import { extractFrames, probeVideo } from "../ffprobe.js";
+import { toPosix } from "../fs-utils.js";
 import {
   decodeXml,
   listSeasons,
@@ -27,9 +28,6 @@ import {
 } from "../library.js";
 import type { Logger } from "../log.js";
 import type { RunPaths } from "../paths.js";
-import { readFile } from "node:fs/promises";
-
-const toPosix = (p: string) => p.replace(/\\/g, "/");
 
 /**
  * The arc/show name a filename actually claims, with release clutter and the trailing

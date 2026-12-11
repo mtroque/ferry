@@ -245,3 +245,13 @@ export class QBittorrentClient {
     }
   }
 }
+
+export function qbitClientFor(config: {
+  qbittorrent: { url: string; username: string; password: string };
+}): QBittorrentClient {
+  return new QBittorrentClient({
+    url: config.qbittorrent.url,
+    username: config.qbittorrent.username,
+    password: config.qbittorrent.password,
+  });
+}
