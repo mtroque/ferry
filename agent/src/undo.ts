@@ -5,11 +5,13 @@
  * original path is occupied now, the move is skipped and reported, because whatever is
  * sitting there was put there by something undo does not know about.
  */
-import { readFile, rename, rm, rmdir, stat } from "node:fs/promises";
+import { readFile, rm, rmdir } from "node:fs/promises";
+import { episodeIdOfFile } from "@ferry/shared";
 import type { AgentConfig } from "./config.js";
+import { exists } from "./fs-utils.js";
 import type { Logger } from "./log.js";
 import { RUN_ID_PATTERN, runPaths } from "./paths.js";
-import type { UndoManifest } from "./maintain/execute.js";
+import { moveNeverOverwrite, type UndoManifest } from "./maintain/execute.js";
 
 export interface UndoReport {
   runId: string;
@@ -18,15 +20,6 @@ export interface UndoReport {
   deleted: string[];
   skippedDeletes: { path: string; reason: string }[];
   removedDirs: string[];
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export async function loadManifest(config: AgentConfig, runId: string): Promise<UndoManifest> {
@@ -80,7 +73,10 @@ export async function undoRun(config: AgentConfig, log: Logger, runId: string): 
       continue;
     }
     try {
-      await rename(move.to, move.from);
+      // Reuse moveNeverOverwrite so undoing across filesystems (e.g. library and
+      // downloads on separate mounts) falls back to a hash-verified copy + unlink.
+      const id = await episodeIdOfFile(move.to);
+      await moveNeverOverwrite(move.to, move.from, id);
       report.movedBack.push({ from: move.to, to: move.from });
       log.info(`moved back ${move.to} to ${move.from}`);
     } catch (e) {

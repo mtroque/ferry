@@ -4,7 +4,7 @@
  *
  * The index is a cache, never an authority. Identity always comes from file content.
  */
-import { readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import {
   SEASON_DIR_PATTERN,
@@ -16,9 +16,8 @@ import {
 } from "@ferry/shared";
 import { VIDEO_EXTENSIONS, type AgentConfig } from "./config.js";
 import { probeVideo } from "./ffprobe.js";
+import { atomicWriteJson, toPosix } from "./fs-utils.js";
 import { statePaths } from "./paths.js";
-
-const toPosix = (p: string) => p.replace(/\\/g, "/");
 
 export interface ShowSettings {
   source: MaintenanceMode;
@@ -222,7 +221,7 @@ export class ProbeCache {
   }
 
   async save(): Promise<void> {
-    await writeFile(this.file, JSON.stringify(Object.fromEntries(this.entries), null, 0));
+    await atomicWriteJson(this.file, Object.fromEntries(this.entries), 0);
   }
 
   /**
@@ -237,12 +236,17 @@ export class ProbeCache {
     const info = await stat(path);
     const key = toPosix(path);
     const hit = this.entries.get(key);
-    if (hit && hit.sizeBytes === info.size && hit.mtimeMs === Math.round(info.mtimeMs)) {
+    const unchanged =
+      hit !== undefined && hit.sizeBytes === info.size && hit.mtimeMs === Math.round(info.mtimeMs);
+    if (unchanged) {
       if (!opts.probe || hit.durationMs !== null) return { episodeId: hit.episodeId, durationMs: hit.durationMs };
     }
 
     const episodeId = await episodeIdOfFile(path);
-    let durationMs: number | null = hit?.durationMs ?? null;
+    // Only reuse cached durationMs if the file itself didn't change (we only fell through
+    // because opts.probe was true and durationMs was null); a changed file must not inherit
+    // the previous file's duration when probe is false.
+    let durationMs: number | null = unchanged ? hit.durationMs : null;
     if (opts.probe) {
       const probed = await probeVideo(opts.ffprobePath, path);
       durationMs = probed.ok ? probed.durationMs : null;
@@ -341,7 +345,7 @@ export function titleFromFilename(path: string): string {
 }
 
 export async function saveIndex(stateDir: string, index: LibraryIndex): Promise<void> {
-  await writeFile(statePaths(stateDir).indexFile, `${JSON.stringify(index, null, 2)}\n`);
+  await atomicWriteJson(statePaths(stateDir).indexFile, index, 2);
 }
 
 export async function loadIndex(stateDir: string): Promise<LibraryIndex | null> {

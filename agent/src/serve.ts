@@ -68,6 +68,7 @@ export function parseRange(header: string | undefined, size: number): ParsedRang
   const [, startText, endText] = match;
 
   if (startText === "" && endText === "") return "unsatisfiable";
+  if (size <= 0) return "unsatisfiable";
   if (startText === "") {
     // suffix range: last N bytes
     const length = Number(endText);
@@ -281,12 +282,19 @@ export async function startServer(config: AgentConfig, log: Logger): Promise<Ser
 /** Block until SIGINT/SIGTERM, then shut down. */
 export async function waitForSignal(log: Logger, onStop: () => void): Promise<void> {
   await new Promise<void>((done) => {
+    let stopping = false;
+    const handlers: Array<readonly ["SIGINT" | "SIGTERM", () => void]> = [];
     for (const signal of ["SIGINT", "SIGTERM"] as const) {
-      process.on(signal, () => {
+      const handler = () => {
+        if (stopping) return;
+        stopping = true;
+        for (const [sig, fn] of handlers) process.off(sig, fn);
         log.info(`${signal}, shutting down`);
         onStop();
         done();
-      });
+      };
+      handlers.push([signal, handler] as const);
+      process.once(signal, handler);
     }
   });
 }

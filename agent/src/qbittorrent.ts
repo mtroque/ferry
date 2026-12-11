@@ -79,6 +79,16 @@ export class QBittorrentClient {
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
+  private async fetchWithTimeout(url: string, init?: RequestInit, timeoutMs = 15_000): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await this.fetchImpl(url, { ...init, signal: init?.signal ?? controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async ensureAuth(): Promise<void> {
     if (this.loggedIn || (this.username.length === 0 && this.password.length === 0)) {
       return;
@@ -86,7 +96,7 @@ export class QBittorrentClient {
     const url = `${this.baseUrl}/api/v2/auth/login`;
     let res: Response;
     try {
-      res = await this.fetchImpl(url, {
+      res = await this.fetchWithTimeout(url, {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
@@ -120,15 +130,22 @@ export class QBittorrentClient {
     return this.cookie ? { cookie: this.cookie, ...extra } : extra;
   }
 
-  private async request(path: string, init?: RequestInit): Promise<Response> {
+  private async request(path: string, init?: RequestInit, allowReauth = true): Promise<Response> {
     await this.ensureAuth();
     const url = `${this.baseUrl}${path}`;
     try {
-      const res = await this.fetchImpl(url, {
+      const res = await this.fetchWithTimeout(url, {
         ...init,
         headers: this.headers((init?.headers as Record<string, string> | undefined) ?? {}),
       });
       if (res.status === 403) {
+        // A qBittorrent restart or expired SID invalidates our cached cookie; retry
+        // login once before failing.
+        if (allowReauth && this.loggedIn && (this.username.length > 0 || this.password.length > 0)) {
+          this.loggedIn = false;
+          this.cookie = "";
+          return this.request(path, init, false);
+        }
         throw new QBittorrentError(
           `qBittorrent rejected the request with HTTP 403 Forbidden. ` +
             `Either enable "Bypass authentication for clients on localhost" in qBittorrent Web UI ` +

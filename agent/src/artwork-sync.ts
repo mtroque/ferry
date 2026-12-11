@@ -15,8 +15,8 @@
  *
  * The derivatives are cached in the state directory, never in the media tree.
  */
-import { createHash } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   ARTWORK_BUDGETS,
@@ -26,6 +26,7 @@ import {
 } from "@ferry/shared";
 import type { AgentConfig } from "./config.js";
 import { run } from "./ffprobe.js";
+import { atomicWriteFile, atomicWriteJson } from "./fs-utils.js";
 import type { LibraryEntry } from "./library.js";
 import type { Logger } from "./log.js";
 import { statePaths } from "./paths.js";
@@ -74,8 +75,7 @@ async function loadCache(stateDir: string): Promise<Cache> {
 }
 
 async function saveCache(stateDir: string, cache: Cache): Promise<void> {
-  await mkdir(artworkDir(stateDir), { recursive: true });
-  await writeFile(cacheFile(stateDir), JSON.stringify(cache, null, 0));
+  await atomicWriteJson(cacheFile(stateDir), cache, 0);
 }
 
 /**
@@ -132,22 +132,26 @@ export async function derive(
   const budget = ARTWORK_BUDGETS[kind];
   const dir = artworkDir(config.stateDir);
   await mkdir(dir, { recursive: true });
-  const scratch = join(dir, `scratch-${kind}.jpg`);
+  const scratch = join(dir, `scratch-${kind}-${process.pid}-${randomUUID().slice(0, 8)}.jpg`);
 
   let best: Uint8Array | null = null;
-  for (const step of QUALITY_STEPS) {
-    const quality = Math.max(40, budget.quality + step);
-    const result = await run(deriveArgs(config.magickPath, source, scratch, kind, quality), {
-      timeoutMs: 60_000,
-    });
-    if (result.code !== 0) {
-      log.warn(
-        `artwork: could not derive ${kind} from ${source}: ${result.stderr.trim().slice(0, 160)}`,
-      );
-      return null;
+  try {
+    for (const step of QUALITY_STEPS) {
+      const quality = Math.max(40, budget.quality + step);
+      const result = await run(deriveArgs(config.magickPath, source, scratch, kind, quality), {
+        timeoutMs: 60_000,
+      });
+      if (result.code !== 0) {
+        log.warn(
+          `artwork: could not derive ${kind} from ${source}: ${result.stderr.trim().slice(0, 160)}`,
+        );
+        return null;
+      }
+      best = new Uint8Array(await readFile(scratch));
+      if (best.byteLength <= budget.targetBytes) break;
     }
-    best = new Uint8Array(await readFile(scratch));
-    if (best.byteLength <= budget.targetBytes) break;
+  } finally {
+    await rm(scratch, { force: true }).catch(() => undefined);
   }
   if (!best) return null;
 
@@ -162,7 +166,7 @@ export async function derive(
 
   const id = sha256Hex(best);
   // Keep the bytes under their hash so a later run can upload without re-encoding.
-  await writeFile(join(dir, `${id}.jpg`), best);
+  await atomicWriteFile(join(dir, `${id}.jpg`), best);
   return { id, kind, bytes: best, source };
 }
 

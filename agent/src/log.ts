@@ -12,13 +12,22 @@ export class Logger {
   constructor(
     private readonly file: string | null,
     private readonly echo = true,
+    /**
+     * Cap in-memory transcript retention so long-running processes (`daemon`, `serve`)
+     * don't grow unboundedly over weeks while short-lived runs (`maintain`) keep full
+     * transcripts.
+     */
+    private readonly maxLines = 10_000,
   ) {
     if (file) mkdirSync(dirname(file), { recursive: true });
   }
 
   private write(level: string, message: string): void {
     const line = `${new Date().toISOString()} ${level} ${message}`;
-    this.lines.push(line);
+    if (this.maxLines > 0) {
+      if (this.lines.length >= this.maxLines) this.lines.shift();
+      this.lines.push(line);
+    }
     if (this.echo) {
       if (level === "ERROR" || level === "WARN") console.error(line);
       else console.log(line);

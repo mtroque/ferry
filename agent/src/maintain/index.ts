@@ -217,7 +217,6 @@ function logPlanSummary(log: Logger, plan: Plan, inventory: Inventory): void {
 
 function buildTmdbMetadata(context: TmdbContext, targets: PlannedTarget[]) {
   const byEpisodeId = new Map<string, TmdbEpisodeMetadata>();
-  const stillByEpisodeId = new Map<string, string>();
   const seasonOverrides = new Map<number, { title?: string; description?: string }>();
 
   for (const season of context.seasons ?? []) {
@@ -236,48 +235,9 @@ function buildTmdbMetadata(context: TmdbContext, targets: PlannedTarget[]) {
       ...(episode.airDate ? { airedDate: episode.airDate } : {}),
       tmdbEpisodeId: episode.id,
     });
-    if (episode.stillPath) stillByEpisodeId.set(target.episodeId, episode.stillPath);
   }
 
-  return { byEpisodeId, stillByEpisodeId, seasonOverrides };
-}
-
-function makeTmdbArtworkProvider(config: AgentConfig, context: TmdbContext, log: Logger) {
-  return async (season: number, dir: string) => {
-    const written: string[] = [];
-    const warnings: string[] = [];
-    const posterPath = (context.seasons ?? []).find((s) => s.seasonNumber === season)?.posterPath;
-    if (!posterPath) return { written, warnings };
-
-    const client = new TmdbClient(config.tmdbApiKey);
-    const poster = join(dir, "poster.jpg");
-    const folder = join(dir, "folder.jpg");
-    try {
-      await client.downloadImage(posterPath, poster);
-      written.push(poster);
-      await Bun.write(folder, Bun.file(poster));
-      written.push(folder);
-    } catch (e) {
-      warnings.push(`TMDB poster download failed, falling back to a rendered frame: ${(e as Error).message}`);
-      log.warn(`TMDB poster download failed for season ${season}`);
-    }
-    return { written, warnings };
-  };
-}
-
-function makeTmdbStillProvider(config: AgentConfig, stills: Map<string, string>, log: Logger) {
-  return async (episodeId: string, videoPath: string) => {
-    const stillPath = stills.get(episodeId);
-    if (!stillPath) return null;
-    const out = videoPath.replace(/\.[^./\\]+$/, "-thumb.jpg");
-    try {
-      await new TmdbClient(config.tmdbApiKey).downloadImage(stillPath, out);
-      return out;
-    } catch (e) {
-      log.warn(`TMDB still download failed for ${episodeId}: ${(e as Error).message}`);
-      return null;
-    }
-  };
+  return { byEpisodeId, seasonOverrides };
 }
 
 // ---------------------------------------------------------------------------

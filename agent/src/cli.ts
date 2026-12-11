@@ -58,6 +58,18 @@ interface Args {
   flags: Map<string, string | true>;
 }
 
+const BOOLEAN_FLAGS = new Set([
+  "help",
+  "quiet",
+  "no-register",
+  "no-probe",
+  "dry-run",
+  "no-maintain",
+  "background",
+  "offline",
+  "prune",
+]);
+
 export function parseArgs(argv: string[]): Args {
   const flags = new Map<string, string | true>();
   const positional: string[] = [];
@@ -67,7 +79,16 @@ export function parseArgs(argv: string[]): Args {
       positional.push(token);
       continue;
     }
+    const eq = token.indexOf("=");
+    if (eq !== -1) {
+      flags.set(token.slice(2, eq), token.slice(eq + 1));
+      continue;
+    }
     const name = token.slice(2);
+    if (BOOLEAN_FLAGS.has(name)) {
+      flags.set(name, true);
+      continue;
+    }
     const next = argv[i + 1];
     if (next !== undefined && !next.startsWith("--")) {
       flags.set(name, next);

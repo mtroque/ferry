@@ -68,9 +68,20 @@ export async function daemon(options: DaemonOptions): Promise<void> {
       : "automatic re-scans disabled (daemon.rescanMinutes = 0)",
   );
 
+  let rescanBusy = false;
+  const runRescan = async () => {
+    if (rescanBusy) return;
+    rescanBusy = true;
+    try {
+      await rescanOnce(options);
+    } finally {
+      rescanBusy = false;
+    }
+  };
+
   // One scan at startup: the library has usually changed since the machine was last on,
   // which is exactly the case the daemon exists to cover.
-  await rescanOnce(options);
+  await runRescan();
 
   let onePaceBusy = false;
   const checkOnePace = async () => {
@@ -95,7 +106,7 @@ export async function daemon(options: DaemonOptions): Promise<void> {
   const timer =
     minutes > 0
       ? setInterval(() => {
-          void rescanOnce(options);
+          void runRescan();
         }, minutes * 60_000)
       : undefined;
 
