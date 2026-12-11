@@ -61,68 +61,68 @@ object PlayerIcons {
         }
     }
 
-    /** Counter-clockwise circular open-chevron arrow; "10" is centered inside by the button. */
+    /** Counter-clockwise circular arrow with solid triangle at 9 o'clock; "10" sits inside. */
     val Rewind: ImageVector by lazy {
         icon("Rewind") {
             path(
                 stroke = SolidColor(Color.White),
                 strokeLineWidth = 1.45f,
                 strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
             ) {
-                moveTo(3.66f, 15.37f)
+                moveTo(5.81f, 17.97f)
                 arcTo(
-                    horizontalEllipseRadius = 9.0f,
-                    verticalEllipseRadius = 9.0f,
+                    horizontalEllipseRadius = 8.6f,
+                    verticalEllipseRadius = 8.6f,
                     theta = 0f,
                     isMoreThanHalf = true,
                     isPositiveArc = false,
-                    x1 = 4.91f,
-                    y1 = 6.46f,
+                    x1 = 3.42f,
+                    y1 = 11.40f,
                 )
             }
             path(
+                fill = SolidColor(Color.White),
                 stroke = SolidColor(Color.White),
-                strokeLineWidth = 1.45f,
-                strokeLineCap = StrokeCap.Round,
+                strokeLineWidth = 0.35f,
                 strokeLineJoin = StrokeJoin.Round,
             ) {
-                moveTo(4.67f, 3.07f)
-                lineTo(4.91f, 6.46f)
-                lineTo(8.21f, 5.64f)
+                moveTo(3.52f, 14.30f)
+                lineTo(1.47f, 11.47f)
+                lineTo(5.37f, 11.33f)
+                close()
             }
         }
     }
 
-    /** Clockwise circular open-chevron arrow; "10" is centered inside by the button. */
+    /** Clockwise circular arrow with solid triangle at 3 o'clock; "10" sits inside. */
     val Forward: ImageVector by lazy {
         icon("Forward") {
             path(
                 stroke = SolidColor(Color.White),
                 strokeLineWidth = 1.45f,
                 strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
             ) {
-                moveTo(20.34f, 15.37f)
+                moveTo(18.19f, 17.97f)
                 arcTo(
-                    horizontalEllipseRadius = 9.0f,
-                    verticalEllipseRadius = 9.0f,
+                    horizontalEllipseRadius = 8.6f,
+                    verticalEllipseRadius = 8.6f,
                     theta = 0f,
                     isMoreThanHalf = true,
                     isPositiveArc = true,
-                    x1 = 19.09f,
-                    y1 = 6.46f,
+                    x1 = 20.58f,
+                    y1 = 11.40f,
                 )
             }
             path(
+                fill = SolidColor(Color.White),
                 stroke = SolidColor(Color.White),
-                strokeLineWidth = 1.45f,
-                strokeLineCap = StrokeCap.Round,
+                strokeLineWidth = 0.35f,
                 strokeLineJoin = StrokeJoin.Round,
             ) {
-                moveTo(19.33f, 3.07f)
-                lineTo(19.09f, 6.46f)
-                lineTo(15.79f, 5.64f)
+                moveTo(20.48f, 14.30f)
+                lineTo(22.53f, 11.47f)
+                lineTo(18.63f, 11.33f)
+                close()
             }
         }
     }
