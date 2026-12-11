@@ -177,7 +177,7 @@ internal fun TransportButton(
 @Composable
 internal fun ControlChip(
     icon: ImageVector,
-    label: String,
+    label: String? = null,
     contentDescription: String,
     onClick: () -> Unit,
 ) {
@@ -187,7 +187,10 @@ internal fun ControlChip(
         color = Color.Black.copy(alpha = 0.55f),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(
+                horizontal = if (label != null) 12.dp else 10.dp,
+                vertical = 8.dp,
+            ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -196,13 +199,15 @@ internal fun ControlChip(
                 tint = Color.White,
                 modifier = Modifier.size(18.dp),
             )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = label,
-                color = Color.White,
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-            )
+            if (label != null) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = label,
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

@@ -1193,7 +1193,6 @@ private fun PlayerScreen(
                             } else {
                                 PlayerIcons.Fullscreen
                             },
-                            label = if (state.isLandscape) "Small" else "Fullscreen",
                             contentDescription = if (state.isLandscape) {
                                 "Switch to vertical small screen"
                             } else {
