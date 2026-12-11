@@ -1039,7 +1039,7 @@ private fun PlayerScreen(
                 ) {
                     TransportButton(
                         icon = PlayerIcons.Rewind,
-                        label = "-10",
+                        label = "10",
                         contentDescription = "Rewind 10 seconds",
                         onClick = {
                             bumpControlsTimer()
@@ -1066,7 +1066,7 @@ private fun PlayerScreen(
                     }
                     TransportButton(
                         icon = PlayerIcons.Forward,
-                        label = "+10",
+                        label = "10",
                         contentDescription = "Forward 10 seconds",
                         onClick = {
                             bumpControlsTimer()

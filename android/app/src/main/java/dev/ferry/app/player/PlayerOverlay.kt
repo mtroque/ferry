@@ -165,11 +165,11 @@ internal fun TransportButton(
         Text(
             text = label,
             color = Color.White,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.3).sp,
             ),
-            modifier = Modifier.padding(top = 3.dp),
         )
     }
 }

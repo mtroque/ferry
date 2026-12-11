@@ -2,6 +2,8 @@ package dev.ferry.app.player
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
@@ -59,46 +61,68 @@ object PlayerIcons {
         }
     }
 
-    /** Counter-clockwise circular arrow ring; text (-10) is centered inside by the button. */
+    /** Counter-clockwise circular open-chevron arrow; "10" is centered inside by the button. */
     val Rewind: ImageVector by lazy {
         icon("Rewind") {
-            path(fill = SolidColor(Color.White)) {
-                // Material replay open-ring arrow (counter-clockwise, arrowhead at top-center)
-                moveTo(12f, 5f)
-                verticalLineTo(1.5f)
-                lineTo(7f, 6.2f)
-                lineTo(12f, 10.9f)
-                verticalLineTo(7f)
-                curveTo(15.31f, 7f, 18f, 9.69f, 18f, 13f)
-                curveTo(18f, 16.31f, 15.31f, 19f, 12f, 19f)
-                curveTo(8.69f, 19f, 6f, 16.31f, 6f, 13f)
-                horizontalLineTo(4f)
-                curveTo(4f, 17.42f, 7.58f, 21f, 12f, 21f)
-                curveTo(16.42f, 21f, 20f, 17.42f, 20f, 13f)
-                curveTo(20f, 8.58f, 16.42f, 5f, 12f, 5f)
-                close()
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.45f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(3.66f, 15.37f)
+                arcTo(
+                    horizontalEllipseRadius = 9.0f,
+                    verticalEllipseRadius = 9.0f,
+                    theta = 0f,
+                    isMoreThanHalf = true,
+                    isPositiveArc = false,
+                    x1 = 4.91f,
+                    y1 = 6.46f,
+                )
+            }
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.45f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4.67f, 3.07f)
+                lineTo(4.91f, 6.46f)
+                lineTo(8.21f, 5.64f)
             }
         }
     }
 
-    /** Clockwise circular arrow ring; text (+10) is centered inside by the button. */
+    /** Clockwise circular open-chevron arrow; "10" is centered inside by the button. */
     val Forward: ImageVector by lazy {
         icon("Forward") {
-            path(fill = SolidColor(Color.White)) {
-                // Horizontally mirrored replay open-ring arrow (clockwise, arrowhead at top-center)
-                moveTo(12f, 5f)
-                verticalLineTo(1.5f)
-                lineTo(17f, 6.2f)
-                lineTo(12f, 10.9f)
-                verticalLineTo(7f)
-                curveTo(8.69f, 7f, 6f, 9.69f, 6f, 13f)
-                curveTo(6f, 16.31f, 8.69f, 19f, 12f, 19f)
-                curveTo(15.31f, 19f, 18f, 16.31f, 18f, 13f)
-                horizontalLineTo(20f)
-                curveTo(20f, 17.42f, 16.42f, 21f, 12f, 21f)
-                curveTo(7.58f, 21f, 4f, 17.42f, 4f, 13f)
-                curveTo(4f, 8.58f, 7.58f, 5f, 12f, 5f)
-                close()
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.45f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(20.34f, 15.37f)
+                arcTo(
+                    horizontalEllipseRadius = 9.0f,
+                    verticalEllipseRadius = 9.0f,
+                    theta = 0f,
+                    isMoreThanHalf = true,
+                    isPositiveArc = true,
+                    x1 = 19.09f,
+                    y1 = 6.46f,
+                )
+            }
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.45f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(19.33f, 3.07f)
+                lineTo(19.09f, 6.46f)
+                lineTo(15.79f, 5.64f)
             }
         }
     }
