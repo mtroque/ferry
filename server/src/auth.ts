@@ -76,13 +76,14 @@ export async function authenticate(store: FerryStore, header: string | undefined
   const parsed = parseToken(presented);
   if (parsed === null) return { ok: false, reason: "malformed_token" };
 
+  // Compute the hash before branching on device existence/revocation so an unknown or
+  // revoked device takes the same hashing work as a wrong secret.
+  const presentedHash = sha256Hex(parsed.secret);
   const device = await store.findDevice(parsed.deviceId);
   if (!device) return { ok: false, reason: "unknown_device" };
   if (device.revokedAt !== null) return { ok: false, reason: "revoked" };
 
-  // The hash is computed either way, so a revoked or unknown device does not take a
-  // detectably different amount of time than a wrong secret.
-  if (!constantTimeEqualHex(sha256Hex(parsed.secret), device.tokenHash)) {
+  if (!constantTimeEqualHex(presentedHash, device.tokenHash)) {
     return { ok: false, reason: "bad_secret" };
   }
   return { ok: true, device };

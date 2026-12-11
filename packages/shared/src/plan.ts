@@ -10,14 +10,13 @@
  */
 import type { Inventory, InventoryFile, MaintenanceMode } from "./inventory.js";
 import {
-  SEASON_ARTWORK_FILES,
-  SEASON_NFO_FILE,
   episodeNfoRelPath,
   episodeRelPath,
   extOf,
   isSanitized,
   seasonDirTitleForMode,
   seasonRelDir,
+  seasonSidecarRelPaths,
 } from "./naming.js";
 import { isEpisodeId } from "./episode-id.js";
 
@@ -201,6 +200,7 @@ const PLAN_KEYS = new Set(["runId", "show", "mode", "episodes", "skipped", "seas
 const EPISODE_KEYS = new Set([
   "sourcePath", "episodeId", "season", "episode", "title", "filenameTitle", "tmdb",
 ]);
+const TMDB_KEYS = new Set(["confident", "seasonNumber", "episodeNumber", "tmdbEpisodeId", "note"]);
 const SKIPPED_KEYS = new Set(["path", "reason", "detail", "sizeBytes", "duplicateOf"]);
 const SEASON_KEYS = new Set([
   "season", "seasonTitle", "seasonDescription", "posterFrame", "thumbFrame",
@@ -252,7 +252,28 @@ export function parsePlan(raw: unknown): { ok: true; plan: Plan } | { ok: false;
       if (!isRec(item.tmdb) || typeof item.tmdb.confident !== "boolean") {
         v.push({ rule: "schema", detail: `${where}.tmdb must be an object with a boolean "confident"` });
       } else {
-        tmdb = item.tmdb as PlannedEpisode["tmdb"];
+        rejectExtraKeys(item.tmdb, TMDB_KEYS, `${where}.tmdb`, v);
+        if (item.tmdb.seasonNumber !== undefined && (!isInt(item.tmdb.seasonNumber) || item.tmdb.seasonNumber < 0)) {
+          v.push({ rule: "schema", detail: `${where}.tmdb.seasonNumber must be a non-negative integer` });
+        }
+        if (item.tmdb.episodeNumber !== undefined && (!isInt(item.tmdb.episodeNumber) || item.tmdb.episodeNumber < 0)) {
+          v.push({ rule: "schema", detail: `${where}.tmdb.episodeNumber must be a non-negative integer` });
+        }
+        if (item.tmdb.tmdbEpisodeId !== undefined && (!isInt(item.tmdb.tmdbEpisodeId) || item.tmdb.tmdbEpisodeId < 0)) {
+          v.push({ rule: "schema", detail: `${where}.tmdb.tmdbEpisodeId must be a non-negative integer` });
+        }
+        if (item.tmdb.note !== undefined && typeof item.tmdb.note !== "string") {
+          v.push({ rule: "schema", detail: `${where}.tmdb.note must be a string` });
+        }
+        if (v.length === 0) {
+          tmdb = {
+            confident: item.tmdb.confident,
+            ...(item.tmdb.seasonNumber !== undefined ? { seasonNumber: item.tmdb.seasonNumber as number } : {}),
+            ...(item.tmdb.episodeNumber !== undefined ? { episodeNumber: item.tmdb.episodeNumber as number } : {}),
+            ...(item.tmdb.tmdbEpisodeId !== undefined ? { tmdbEpisodeId: item.tmdb.tmdbEpisodeId as number } : {}),
+            ...(item.tmdb.note !== undefined ? { note: item.tmdb.note as string } : {}),
+          };
+        }
       }
     }
     if (v.length === 0) {
@@ -281,13 +302,19 @@ export function parsePlan(raw: unknown): { ok: true; plan: Plan } | { ok: false;
       v.push({ rule: "schema", detail: `${where}.reason must be one of ${SKIP_REASONS.join(", ")}` });
     }
     if (typeof item.detail !== "string") v.push({ rule: "schema", detail: `${where}.detail must be a string` });
+    if (item.sizeBytes !== undefined && (!isInt(item.sizeBytes) || item.sizeBytes < 0)) {
+      v.push({ rule: "schema", detail: `${where}.sizeBytes must be a non-negative integer` });
+    }
+    if (item.duplicateOf !== undefined && !isStr(item.duplicateOf)) {
+      v.push({ rule: "schema", detail: `${where}.duplicateOf must be a non-empty string` });
+    }
     if (v.length === 0) {
       skipped.push({
         path: item.path as string,
         reason: item.reason as SkipReason,
         detail: item.detail as string,
-        ...(isInt(item.sizeBytes) ? { sizeBytes: item.sizeBytes } : {}),
-        ...(isStr(item.duplicateOf) ? { duplicateOf: item.duplicateOf } : {}),
+        ...(item.sizeBytes !== undefined ? { sizeBytes: item.sizeBytes as number } : {}),
+        ...(item.duplicateOf !== undefined ? { duplicateOf: item.duplicateOf as string } : {}),
       });
     }
   }
@@ -384,10 +411,26 @@ function toPosix(p: string): string {
   return p.replace(/\\/g, "/");
 }
 
+function normalizePosix(p: string): string {
+  const posix = toPosix(p);
+  const leadingSlash = posix.startsWith("/");
+  const parts: string[] = [];
+  for (const seg of posix.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (parts.length > 0 && parts[parts.length - 1] !== "..") parts.pop();
+      else if (!leadingSlash) parts.push("..");
+    } else {
+      parts.push(seg);
+    }
+  }
+  return (leadingSlash ? "/" : "") + parts.join("/");
+}
+
 /** True when `child` is inside `root` (prefix check on normalised, posix-ised paths). */
 export function isInsideRoot(child: string, root: string): boolean {
-  const c = toPosix(child);
-  const r = toPosix(root).replace(/\/+$/, "");
+  const c = normalizePosix(child);
+  const r = normalizePosix(root).replace(/\/+$/, "");
   if (r.length === 0) return false;
   return c === r || c.startsWith(`${r}/`);
 }
@@ -436,7 +479,12 @@ export function validatePlan(raw: unknown, inv: Inventory): PlanValidation {
   const resolve = (p: string) => byPath.get(toPosix(p));
   const accounted = new Set<string>();
   const seasonTitleBySeason = new Map<number, string>();
-  for (const s of plan.seasons) seasonTitleBySeason.set(s.season, s.seasonTitle);
+  for (const s of plan.seasons) {
+    if (seasonTitleBySeason.has(s.season)) {
+      push("duplicate_season", `seasons[] has duplicate entry for season ${s.season}`);
+    }
+    seasonTitleBySeason.set(s.season, s.seasonTitle);
+  }
 
   // --- episodes -----------------------------------------------------------
   const targets: PlannedTarget[] = [];
@@ -585,7 +633,7 @@ export function validatePlan(raw: unknown, inv: Inventory): PlanValidation {
   for (const f of inv.files) {
     const broken = !f.probe.ok || f.crc.match === false;
     if (!broken) continue;
-    const sk = skippedByPath.get(f.path);
+    const sk = skippedByPath.get(toPosix(f.path));
     if (!sk) {
       push("broken_file_not_reported", "file failed probing or its CRC check and must be reported in skipped", f.relPath);
       continue;
@@ -677,9 +725,10 @@ export function validatePlan(raw: unknown, inv: Inventory): PlanValidation {
     claim(t.nfoRelPath, t.sourcePath);
   }
   for (const season of bySeason.keys()) {
-    const dir = seasonRelDir(plan.show, season, seasonDirTitle(plan, season, seasonTitleBySeason));
-    claim(`${dir}/${SEASON_NFO_FILE}`, `season ${season}`);
-    for (const art of SEASON_ARTWORK_FILES) claim(`${dir}/${art}`, `season ${season}`);
+    const dirTitle = seasonDirTitle(plan, season, seasonTitleBySeason);
+    for (const rel of seasonSidecarRelPaths(plan.show, season, dirTitle)) {
+      claim(rel, `season ${season}`);
+    }
   }
 
   if (v.length > 0) return { ok: false, violations: v };

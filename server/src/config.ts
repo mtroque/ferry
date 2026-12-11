@@ -56,7 +56,7 @@ export function storageFromEnv(env: EnvLike): StorageConfig {
     // A local `file:` or `http://127.0.0.1` libsql URL legitimately has no token; a
     // remote one without a token is a misconfiguration that would otherwise surface as
     // an opaque 401 from Turso.
-    const isLocal = url.startsWith("file:") || /^(libsql|https?):\/\/(127\.0\.0\.1|localhost)/.test(url);
+    const isLocal = url.startsWith("file:") || /^(libsql|https?):\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(url);
     if (!isLocal && authToken.length === 0) {
       throw new ConfigError(
         "a remote database URL is set but no auth token is " +

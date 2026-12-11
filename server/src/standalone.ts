@@ -30,10 +30,10 @@ console.log(
 );
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.on(signal, () => {
+  process.once(signal, async () => {
     console.log(`[ferry-server] ${signal}, shutting down`);
-    void server.stop(true);
-    void store.close();
+    await server.stop(true);
+    await store.close();
     process.exit(0);
   });
 }

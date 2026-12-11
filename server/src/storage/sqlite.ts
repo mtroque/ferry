@@ -11,9 +11,9 @@
 import { Database } from "bun:sqlite";
 import type { Db, DbExecutor, DbResult, DbValue } from "./driver.js";
 
-/** SELECT-shaped statements return rows; everything else returns a row count. */
+/** SELECT-shaped and RETURNING statements return rows; everything else returns a row count. */
 function isQuery(sql: string): boolean {
-  return /^\s*(select|with|pragma)\b/i.test(sql);
+  return /^\s*(select|with|pragma)\b/i.test(sql) || /\breturning\b/i.test(sql);
 }
 
 export interface SqliteOptions {
@@ -59,7 +59,14 @@ export function openSqlite(options: SqliteOptions): Db {
 
   return {
     kind: `sqlite(${options.path})`,
-    execute: async (sql, args) => run(sql, args),
+    // Queue top-level statements behind any open async transaction so an execute()
+    // cannot interleave inside another caller's BEGIN IMMEDIATE .. COMMIT on the same
+    // connection. Inside a transaction, `tx.execute` uses `executor` directly.
+    execute: (sql, args) => {
+      const next = tail.then(() => run(sql, args));
+      tail = next.catch(() => undefined);
+      return next;
+    },
     transaction: <T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> => {
       const next = tail.then(async () => {
         // IMMEDIATE takes the write lock up front, so a read-then-write merge cannot

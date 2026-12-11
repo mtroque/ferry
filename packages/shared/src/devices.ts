@@ -59,8 +59,8 @@ export function parseToken(presented: string): ParsedToken | null {
   const deviceId = presented.slice(0, dot);
   const secret = presented.slice(dot + 1);
   if (!isDeviceId(deviceId)) return null;
-  // 32 bytes base64url is 43 characters. Anything shorter is not one of ours.
-  if (secret.length < 43 || !/^[A-Za-z0-9_-]+$/.test(secret)) return null;
+  // 32 bytes base64url is 43 characters. Reject both shorter and absurdly long secrets.
+  if (secret.length < 43 || secret.length > 128 || !/^[A-Za-z0-9_-]+$/.test(secret)) return null;
   return { deviceId, secret };
 }
 

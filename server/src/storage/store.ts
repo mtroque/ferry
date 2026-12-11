@@ -434,6 +434,22 @@ export class FerryStore {
           input.id,
           now,
         ]);
+        // Update the in-transaction snapshot so duplicate ids in the same batch see
+        // the new row instead of emitting duplicate change-feed entries.
+        existing.set(input.id, {
+          id: input.id,
+          show: input.show,
+          season: input.season,
+          episode: input.episode,
+          title: input.title,
+          sizeBytes: input.sizeBytes,
+          durationMs: input.durationMs ?? null,
+          relPath: input.relPath,
+          artwork: input.artwork ?? {},
+          availableOnPc,
+          removedAt: null,
+          updatedAt: now,
+        });
         upserted += 1;
       }
 
@@ -490,6 +506,7 @@ export class FerryStore {
           id,
           now,
         ]);
+        existing.set(id, { ...prior, availableOnPc: false, removedAt: now, updatedAt: now });
         removed += 1;
       }
 
@@ -523,13 +540,13 @@ export class FerryStore {
     tokenHash: string;
     now: number;
   }): Promise<Device> {
-    const existing = await this.findDevice(input.id);
-    if (existing) throw new DeviceIdTakenError(input.id);
-    await this.db.execute(
+    const result = await this.db.execute(
       `INSERT INTO devices (id, name, role, token_hash, created_at, last_seen_at, revoked_at)
-       VALUES (?, ?, ?, ?, ?, NULL, NULL)`,
+       VALUES (?, ?, ?, ?, ?, NULL, NULL)
+       ON CONFLICT(id) DO NOTHING`,
       [input.id, input.name, input.role, input.tokenHash, input.now],
     );
+    if (result.rowsAffected === 0) throw new DeviceIdTakenError(input.id);
     return {
       id: input.id,
       name: input.name,
@@ -661,15 +678,13 @@ export class FerryStore {
     contentType: string;
     now: number;
   }): Promise<{ stored: boolean }> {
-    const existing = await this.db.execute("SELECT id FROM artwork WHERE id = ?", [input.id]);
-    if (existing.rows.length > 0) return { stored: false };
-    await this.db.execute(
+    const result = await this.db.execute(
       `INSERT INTO artwork (id, bytes, byte_length, content_type, created_at)
        VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(id) DO NOTHING`,
       [input.id, input.bytes, input.bytes.byteLength, input.contentType, input.now],
     );
-    return { stored: true };
+    return { stored: result.rowsAffected > 0 };
   }
 
   async getArtwork(id: string): Promise<{ bytes: Uint8Array; contentType: string } | null> {

@@ -48,13 +48,15 @@ export function openLibsql(options: LibsqlOptions): Db {
         await tx.commit();
         return value;
       } catch (e) {
-        // close() is safe whether or not the transaction already failed server-side.
         try {
           await tx.rollback();
         } catch {
           // The original error is the one worth propagating.
         }
         throw e;
+      } finally {
+        // close() is safe whether or not the transaction already committed/rolled back.
+        tx.close();
       }
     },
     close: async () => {

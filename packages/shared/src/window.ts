@@ -40,7 +40,13 @@ export interface WindowEpisode {
 
 /** Show order: season, then episode, then id so the order is total and stable. */
 export function compareShowOrder(a: WindowEpisode, b: WindowEpisode): number {
-  return a.season - b.season || a.episode - b.episode || a.id.localeCompare(b.id);
+  return a.season - b.season || a.episode - b.episode || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+/** Order across shows: alphabetical by show name, then show order within each show. */
+function compareTargetOrder(a: WindowEpisode, b: WindowEpisode): number {
+  if (a.show !== b.show) return a.show < b.show ? -1 : 1;
+  return compareShowOrder(a, b);
 }
 
 export function toWindowEpisode(episode: CatalogEpisode): WindowEpisode {
@@ -61,6 +67,8 @@ export interface WindowInput {
   watched: (episodeId: string) => boolean;
   /** Defaults to WINDOW_SIZE; a parameter only so the tests can use small windows. */
   size?: number;
+  /** Shows excluded from automatic downloads by the user. */
+  excludedShows?: ReadonlySet<string>;
 }
 
 /**
@@ -76,7 +84,8 @@ export function targetSet(input: WindowInput): WindowEpisode[] {
   const size = input.size ?? WINDOW_SIZE;
   const byShow = new Map<string, WindowEpisode[]>();
   for (const episode of input.episodes) {
-    if (episode.removedAt !== null) continue;
+    if (!episode.availableOnPc || episode.removedAt !== null) continue;
+    if (input.excludedShows?.has(episode.show)) continue;
     if (input.watched(episode.id)) continue;
     const list = byShow.get(episode.show);
     if (list) list.push(episode);
@@ -136,7 +145,7 @@ export function planDownloads(input: PlanInput): DownloadPlan {
 
   const plan: DownloadPlan = { fetch: [], skippedForSpace: [], shortfallBytes: 0, alreadyHave: [] };
 
-  for (const episode of [...input.target].sort(compareShowOrder)) {
+  for (const episode of [...input.target].sort(compareTargetOrder)) {
     if (input.have.has(episode.id)) {
       plan.alreadyHave.push(episode);
       continue;
@@ -147,10 +156,10 @@ export function planDownloads(input: PlanInput): DownloadPlan {
     const need = Math.max(0, total - partial(episode.id));
     if (need > budget) {
       plan.skippedForSpace.push(episode);
-      plan.shortfallBytes += need - Math.max(0, budget);
-      // Keep walking: a later episode is never taken ahead of an earlier one, so the
-      // budget is spent, but the shortfall must account for the whole target set.
-      budget = Math.min(budget, 0);
+      // Include any existing reserve deficit once (when budget starts negative),
+      // then zero the budget so each subsequent skipped episode adds its full need.
+      plan.shortfallBytes += need - budget;
+      budget = 0;
       continue;
     }
     budget -= need;

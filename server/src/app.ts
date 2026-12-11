@@ -104,7 +104,7 @@ export function createApp(store: FerryStore, config: ServerConfig, options: AppO
     } catch {
       return { ok: false, response: c.json(err("invalid_body", "could not read body"), 400) };
     }
-    if (text.length > limit) {
+    if (Buffer.byteLength(text, "utf8") > limit) {
       return { ok: false, response: c.json(err("body_too_large", `at most ${limit} bytes`), 413) };
     }
     try {
@@ -129,9 +129,13 @@ export function createApp(store: FerryStore, config: ServerConfig, options: AppO
 
   /** Client address for rate-limiting unauthenticated routes. */
   function clientKey(c: Context<Env>): string {
+    // Prefer platform-sanitized headers over x-forwarded-for, whose leftmost entry is
+    // client-spoofable behind most reverse proxies.
+    const vercelIp = c.req.header("x-vercel-forwarded-for")?.split(",")[0]?.trim();
+    const realIp = c.req.header("x-real-ip")?.trim();
     const forwarded = c.req.header("x-forwarded-for") ?? "";
     const first = forwarded.split(",")[0]?.trim() ?? "";
-    return `ip:${first || c.req.header("x-real-ip") || "unknown"}`;
+    return `ip:${vercelIp || realIp || first || "unknown"}`;
   }
 
   // -----------------------------------------------------------------------
@@ -160,8 +164,13 @@ export function createApp(store: FerryStore, config: ServerConfig, options: AppO
 
       c.set("device", device);
       await next();
-      // After the response, so a slow write never delays the device.
-      void store.touchDevice(device.id, now()).catch(() => undefined);
+      // Await rather than fire-and-forget: Vercel freezes serverless functions as soon
+      // as the response finishes, which otherwise aborts unawaited Turso writes.
+      try {
+        await store.touchDevice(device.id, now());
+      } catch {
+        // Non-fatal: failing to stamp last_seen_at should not break the device's request.
+      }
     };
 
   // -----------------------------------------------------------------------
@@ -171,7 +180,7 @@ export function createApp(store: FerryStore, config: ServerConfig, options: AppO
   app.post("/sync", auth("device"), async (c) => {
     const body = await readJson(c);
     if (!body.ok) return body.response;
-    if (typeof body.value !== "object" || body.value === null) {
+    if (typeof body.value !== "object" || body.value === null || Array.isArray(body.value)) {
       return c.json(err("invalid_body", "body must be a JSON object"), 400);
     }
     const raw = body.value as Record<string, unknown>;
@@ -398,7 +407,11 @@ export function createApp(store: FerryStore, config: ServerConfig, options: AppO
       expiresAt: ts + ENROLL_CODE_TTL_MS,
     });
     // Opportunistic housekeeping: yesterday's expired codes are of no use to anyone.
-    void store.pruneEnrollCodes(ts - 24 * 60 * 60 * 1000).catch(() => undefined);
+    try {
+      await store.pruneEnrollCodes(ts - 24 * 60 * 60 * 1000);
+    } catch {
+      // Non-fatal housekeeping.
+    }
 
     // The only time the code exists in a response. It is not stored in plaintext.
     return c.json({ code, display: formatEnrollCode(code), expiresAt: ts + ENROLL_CODE_TTL_MS, role });
@@ -491,7 +504,7 @@ export function createApp(store: FerryStore, config: ServerConfig, options: AppO
 type Parsed<T> = { ok: true; value: T } | { ok: false; detail: string };
 
 function parsePlaybackPreferences(raw: unknown): Parsed<PlaybackPreferences> {
-  if (typeof raw !== "object" || raw === null) return { ok: false, detail: "must be an object" };
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { ok: false, detail: "must be an object" };
   const o = raw as Record<string, unknown>;
   if (typeof o.speed !== "number" || !Number.isFinite(o.speed) || o.speed < 0.25 || o.speed > 4.0) {
     return { ok: false, detail: "speed must be a number in 0.25..4.0" };
@@ -545,7 +558,7 @@ function parseShowPlaybackPreferences(
 }
 
 function parseCatalogEpisode(raw: unknown): Parsed<CatalogEpisodeInput> {
-  if (typeof raw !== "object" || raw === null) return { ok: false, detail: "must be an object" };
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { ok: false, detail: "must be an object" };
   const o = raw as Record<string, unknown>;
   if (!isEpisodeId(o.id)) return { ok: false, detail: "id must be 64 lowercase hex chars" };
   if (typeof o.show !== "string" || o.show.length === 0 || o.show.length > 200) {
@@ -563,8 +576,12 @@ function parseCatalogEpisode(raw: unknown): Parsed<CatalogEpisodeInput> {
   if (!Number.isSafeInteger(o.sizeBytes) || (o.sizeBytes as number) < 0) {
     return { ok: false, detail: "sizeBytes must be a non-negative integer" };
   }
-  if (o.durationMs !== null && o.durationMs !== undefined && !Number.isSafeInteger(o.durationMs)) {
-    return { ok: false, detail: "durationMs must be an integer or null" };
+  if (
+    o.durationMs !== null &&
+    o.durationMs !== undefined &&
+    (!Number.isSafeInteger(o.durationMs) || (o.durationMs as number) < 0)
+  ) {
+    return { ok: false, detail: "durationMs must be a non-negative integer or null" };
   }
   if (typeof o.relPath !== "string" || o.relPath.length === 0 || o.relPath.length > 1024) {
     return { ok: false, detail: "relPath must be a non-empty string under 1024 chars" };
@@ -574,7 +591,7 @@ function parseCatalogEpisode(raw: unknown): Parsed<CatalogEpisodeInput> {
   // than accepted as free-form strings.
   const artwork: CatalogEpisodeInput["artwork"] = {};
   if (o.artwork !== undefined) {
-    if (typeof o.artwork !== "object" || o.artwork === null) {
+    if (typeof o.artwork !== "object" || o.artwork === null || Array.isArray(o.artwork)) {
       return { ok: false, detail: "artwork must be an object" };
     }
     for (const kind of ["poster", "thumb", "still"] as const) {
