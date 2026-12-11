@@ -19,7 +19,6 @@ import {
   MAX_CHANGES_PER_SYNC,
   applyEvent,
   initialState,
-  type ArtworkRefs,
   type CatalogEpisode,
   type CatalogEpisodeInput,
   type Device,
@@ -36,74 +35,20 @@ import {
   asText,
   type Db,
   type DbExecutor,
-  type DbRow,
-  type DbValue,
 } from "./driver.js";
+import {
+  appendChange,
+  parsePreferenceRow,
+  queryByIds,
+  toDevice,
+  toEpisode,
+  toState,
+  upsertPreferenceRow,
+  type ChangeKind,
+} from "./helpers.js";
 import { MIGRATIONS, MIGRATIONS_TABLE } from "./schema.js";
 
-export type ChangeKind = "state" | "catalog" | "removed";
-
-/** SQLite's parameter ceiling is far higher, but a short IN list keeps URLs sane. */
-const CHUNK = 200;
-
-function chunk<T>(items: T[], size = CHUNK): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
-  return out;
-}
-
-function placeholders(count: number): string {
-  return new Array(count).fill("?").join(", ");
-}
-
-function toState(row: DbRow): EpisodeState {
-  return {
-    episodeId: asText(row.episode_id),
-    positionMs: asInt(row.position_ms),
-    durationMs: asInt(row.duration_ms),
-    at: asInt(row.at),
-    watched: asInt(row.watched) !== 0,
-    watchedAt: asNullableInt(row.watched_at),
-  };
-}
-
-function parseArtwork(raw: DbValue | undefined): ArtworkRefs {
-  try {
-    const parsed = JSON.parse(asText(raw) || "{}");
-    return typeof parsed === "object" && parsed !== null ? (parsed as ArtworkRefs) : {};
-  } catch {
-    // A corrupt artwork column must not take down a catalog read.
-    return {};
-  }
-}
-
-function toEpisode(row: DbRow): CatalogEpisode {
-  return {
-    id: asText(row.id),
-    show: asText(row.show),
-    season: asInt(row.season),
-    episode: asInt(row.episode),
-    title: asText(row.title),
-    sizeBytes: asInt(row.size_bytes),
-    durationMs: asNullableInt(row.duration_ms),
-    relPath: asText(row.rel_path),
-    artwork: parseArtwork(row.artwork),
-    availableOnPc: asInt(row.available_on_pc) !== 0,
-    removedAt: asNullableInt(row.removed_at),
-    updatedAt: asInt(row.updated_at),
-  };
-}
-
-function toDevice(row: DbRow): Device {
-  return {
-    id: asText(row.id),
-    name: asText(row.name),
-    role: asText(row.role) as DeviceRole,
-    createdAt: asInt(row.created_at),
-    lastSeenAt: asNullableInt(row.last_seen_at),
-    revokedAt: asNullableInt(row.revoked_at),
-  };
-}
+export type { ChangeKind };
 
 export interface DeviceRecord extends Device {
   /** Hex sha256 of the token's secret half. Never leaves the server. */
@@ -240,19 +185,11 @@ export class FerryStore {
   // State
   // -------------------------------------------------------------------------
 
-  async statesByIds(ids: string[]): Promise<Map<string, EpisodeState>> {
-    const out = new Map<string, EpisodeState>();
-    for (const batch of chunk(ids)) {
-      const result = await this.db.execute(
-        `SELECT * FROM state WHERE episode_id IN (${placeholders(batch.length)})`,
-        batch,
-      );
-      for (const row of result.rows) {
-        const state = toState(row);
-        out.set(state.episodeId, state);
-      }
-    }
-    return out;
+  async statesByIds(ids: string[], exec: DbExecutor = this.db): Promise<Map<string, EpisodeState>> {
+    return queryByIds(exec, "state", "episode_id", ids, (row) => {
+      const state = toState(row);
+      return [state.episodeId, state];
+    });
   }
 
   async getState(episodeId: string): Promise<EpisodeState | null> {
@@ -280,7 +217,7 @@ export class FerryStore {
 
     return this.db.transaction(async (tx) => {
       const ids = [...new Set(events.map((e) => e.episodeId))];
-      const stored = await this.statesByIdsWith(tx, ids);
+      const stored = await this.statesByIds(ids, tx);
 
       let applied = 0;
       let ignored = 0;
@@ -319,48 +256,22 @@ export class FerryStore {
             state.watchedAt,
           ],
         );
-        await tx.execute("INSERT INTO changes (kind, episode_id, at) VALUES ('state', ?, ?)", [
-          state.episodeId,
-          now,
-        ]);
+        await appendChange(tx, "state", state.episodeId, now);
       }
 
       return { applied, ignored, touched: [...merged.keys()] };
     });
   }
 
-  private async statesByIdsWith(tx: DbExecutor, ids: string[]): Promise<Map<string, EpisodeState>> {
-    const out = new Map<string, EpisodeState>();
-    for (const batch of chunk(ids)) {
-      const result = await tx.execute(
-        `SELECT * FROM state WHERE episode_id IN (${placeholders(batch.length)})`,
-        batch,
-      );
-      for (const row of result.rows) {
-        const state = toState(row);
-        out.set(state.episodeId, state);
-      }
-    }
-    return out;
-  }
-
   // -------------------------------------------------------------------------
   // Catalog
   // -------------------------------------------------------------------------
 
-  async episodesByIds(ids: string[]): Promise<Map<string, CatalogEpisode>> {
-    const out = new Map<string, CatalogEpisode>();
-    for (const batch of chunk(ids)) {
-      const result = await this.db.execute(
-        `SELECT * FROM episodes WHERE id IN (${placeholders(batch.length)})`,
-        batch,
-      );
-      for (const row of result.rows) {
-        const episode = toEpisode(row);
-        out.set(episode.id, episode);
-      }
-    }
-    return out;
+  async episodesByIds(ids: string[], exec: DbExecutor = this.db): Promise<Map<string, CatalogEpisode>> {
+    return queryByIds(exec, "episodes", "id", ids, (row) => {
+      const episode = toEpisode(row);
+      return [episode.id, episode];
+    });
   }
 
   async getEpisode(id: string): Promise<CatalogEpisode | null> {
@@ -380,7 +291,7 @@ export class FerryStore {
     if (inputs.length === 0) return { upserted: 0, unchanged: 0 };
 
     return this.db.transaction(async (tx) => {
-      const existing = await this.episodesByIdsWith(tx, inputs.map((i) => i.id));
+      const existing = await this.episodesByIds(inputs.map((i) => i.id), tx);
       let upserted = 0;
       let unchanged = 0;
 
@@ -430,10 +341,7 @@ export class FerryStore {
             now,
           ],
         );
-        await tx.execute("INSERT INTO changes (kind, episode_id, at) VALUES ('catalog', ?, ?)", [
-          input.id,
-          now,
-        ]);
+        await appendChange(tx, "catalog", input.id, now);
         // Update the in-transaction snapshot so duplicate ids in the same batch see
         // the new row instead of emitting duplicate change-feed entries.
         existing.set(input.id, {
@@ -457,24 +365,6 @@ export class FerryStore {
     });
   }
 
-  private async episodesByIdsWith(
-    tx: DbExecutor,
-    ids: string[],
-  ): Promise<Map<string, CatalogEpisode>> {
-    const out = new Map<string, CatalogEpisode>();
-    for (const batch of chunk(ids)) {
-      const result = await tx.execute(
-        `SELECT * FROM episodes WHERE id IN (${placeholders(batch.length)})`,
-        batch,
-      );
-      for (const row of result.rows) {
-        const episode = toEpisode(row);
-        out.set(episode.id, episode);
-      }
-    }
-    return out;
-  }
-
   /**
    * Mark episodes removed from the PC. Progress and watched state are never deleted:
    * re-downloading a season later must restore a library that is already correctly
@@ -487,7 +377,7 @@ export class FerryStore {
     if (episodeIds.length === 0) return { removed: 0, unknown: [] };
 
     return this.db.transaction(async (tx) => {
-      const existing = await this.episodesByIdsWith(tx, episodeIds);
+      const existing = await this.episodesByIds(episodeIds, tx);
       const unknown: string[] = [];
       let removed = 0;
 
@@ -502,10 +392,7 @@ export class FerryStore {
           "UPDATE episodes SET available_on_pc = 0, removed_at = ?, updated_at = ? WHERE id = ?",
           [now, now, id],
         );
-        await tx.execute("INSERT INTO changes (kind, episode_id, at) VALUES ('removed', ?, ?)", [
-          id,
-          now,
-        ]);
+        await appendChange(tx, "removed", id, now);
         existing.set(id, { ...prior, availableOnPc: false, removedAt: now, updatedAt: now });
         removed += 1;
       }
@@ -699,14 +586,14 @@ export class FerryStore {
 
   /** Which of these hashes the server does not have. The agent uploads only those. */
   async missingArtwork(ids: string[]): Promise<string[]> {
-    const present = new Set<string>();
-    for (const batch of chunk(ids)) {
-      const result = await this.db.execute(
-        `SELECT id FROM artwork WHERE id IN (${placeholders(batch.length)})`,
-        batch,
-      );
-      for (const row of result.rows) present.add(asText(row.id));
-    }
+    const present = await queryByIds(
+      this.db,
+      "artwork",
+      "id",
+      ids,
+      (row) => [asText(row.id), true],
+      "id",
+    );
     return ids.filter((id) => !present.has(id));
   }
 
@@ -727,20 +614,7 @@ export class FerryStore {
       "SELECT value, updated_at FROM preferences WHERE key = 'playback'",
     );
     const row = result.rows[0];
-    if (!row) return null;
-    try {
-      const parsed = JSON.parse(asText(row.value)) as Omit<PlaybackPreferences, "updatedAt">;
-      return {
-        speed: typeof parsed.speed === "number" ? parsed.speed : 1.0,
-        audioLang: typeof parsed.audioLang === "string" ? parsed.audioLang : null,
-        subtitleLang: typeof parsed.subtitleLang === "string" ? parsed.subtitleLang : null,
-        subtitlesEnabled:
-          typeof parsed.subtitlesEnabled === "boolean" ? parsed.subtitlesEnabled : null,
-        updatedAt: asInt(row.updated_at),
-      };
-    } catch {
-      return null;
-    }
+    return row ? parsePreferenceRow(row) : null;
   }
 
   async mergePlaybackPreferences(
@@ -752,31 +626,10 @@ export class FerryStore {
       );
       const row = found.rows[0];
       if (row && asInt(row.updated_at) >= incoming.updatedAt) {
-        try {
-          const parsed = JSON.parse(asText(row.value)) as Omit<PlaybackPreferences, "updatedAt">;
-          return {
-            speed: typeof parsed.speed === "number" ? parsed.speed : 1.0,
-            audioLang: typeof parsed.audioLang === "string" ? parsed.audioLang : null,
-            subtitleLang: typeof parsed.subtitleLang === "string" ? parsed.subtitleLang : null,
-            subtitlesEnabled:
-              typeof parsed.subtitlesEnabled === "boolean" ? parsed.subtitlesEnabled : null,
-            updatedAt: asInt(row.updated_at),
-          };
-        } catch {
-          // fall through and overwrite corrupt row
-        }
+        const parsed = parsePreferenceRow(row);
+        if (parsed) return parsed;
       }
-      const payload = JSON.stringify({
-        speed: incoming.speed,
-        audioLang: incoming.audioLang,
-        subtitleLang: incoming.subtitleLang,
-        subtitlesEnabled: incoming.subtitlesEnabled,
-      });
-      await tx.execute(
-        `INSERT INTO preferences (key, value, updated_at) VALUES ('playback', ?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-        [payload, incoming.updatedAt],
-      );
+      await upsertPreferenceRow(tx, "playback", incoming);
       return incoming;
     });
   }
@@ -787,22 +640,10 @@ export class FerryStore {
     );
     const out: Record<string, PlaybackPreferences> = {};
     for (const row of result.rows) {
-      const key = asText(row.key);
-      const show = key.slice("show:".length);
+      const show = asText(row.key).slice("show:".length);
       if (!show) continue;
-      try {
-        const parsed = JSON.parse(asText(row.value)) as Omit<PlaybackPreferences, "updatedAt">;
-        out[show] = {
-          speed: typeof parsed.speed === "number" ? parsed.speed : 1.0,
-          audioLang: typeof parsed.audioLang === "string" ? parsed.audioLang : null,
-          subtitleLang: typeof parsed.subtitleLang === "string" ? parsed.subtitleLang : null,
-          subtitlesEnabled:
-            typeof parsed.subtitlesEnabled === "boolean" ? parsed.subtitlesEnabled : null,
-          updatedAt: asInt(row.updated_at),
-        };
-      } catch {
-        // Ignore corrupt row
-      }
+      const parsed = parsePreferenceRow(row);
+      if (parsed) out[show] = parsed;
     }
     return out;
   }
@@ -826,18 +667,7 @@ export class FerryStore {
         const key = `show:${show}`;
         const priorAt = existingUpdated.get(key) ?? -1;
         if (pref.updatedAt <= priorAt) continue;
-
-        const payload = JSON.stringify({
-          speed: pref.speed,
-          audioLang: pref.audioLang,
-          subtitleLang: pref.subtitleLang,
-          subtitlesEnabled: pref.subtitlesEnabled,
-        });
-        await tx.execute(
-          `INSERT INTO preferences (key, value, updated_at) VALUES (?, ?, ?)
-           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-          [key, payload, pref.updatedAt],
-        );
+        await upsertPreferenceRow(tx, key, pref);
       }
     });
 
