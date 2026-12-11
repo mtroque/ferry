@@ -59,31 +59,45 @@ object PlayerIcons {
         }
     }
 
+    /** Counter-clockwise circular arrow ring; text (-10) is centered inside by the button. */
     val Rewind: ImageVector by lazy {
         icon("Rewind") {
             path(fill = SolidColor(Color.White)) {
-                moveTo(11f, 18f)
-                verticalLineTo(6f)
-                lineTo(2.5f, 12f)
-                close()
-                moveTo(11.5f, 12f)
-                lineTo(20f, 18f)
-                verticalLineTo(6f)
+                // Material replay open-ring arrow (counter-clockwise, arrowhead at top-center)
+                moveTo(12f, 5f)
+                verticalLineTo(1.5f)
+                lineTo(7f, 6.2f)
+                lineTo(12f, 10.9f)
+                verticalLineTo(7f)
+                curveTo(15.31f, 7f, 18f, 9.69f, 18f, 13f)
+                curveTo(18f, 16.31f, 15.31f, 19f, 12f, 19f)
+                curveTo(8.69f, 19f, 6f, 16.31f, 6f, 13f)
+                horizontalLineTo(4f)
+                curveTo(4f, 17.42f, 7.58f, 21f, 12f, 21f)
+                curveTo(16.42f, 21f, 20f, 17.42f, 20f, 13f)
+                curveTo(20f, 8.58f, 16.42f, 5f, 12f, 5f)
                 close()
             }
         }
     }
 
+    /** Clockwise circular arrow ring; text (+10) is centered inside by the button. */
     val Forward: ImageVector by lazy {
         icon("Forward") {
             path(fill = SolidColor(Color.White)) {
-                moveTo(4f, 18f)
-                lineTo(12.5f, 12f)
-                lineTo(4f, 6f)
-                close()
-                moveTo(13f, 6f)
-                verticalLineTo(18f)
-                lineTo(21.5f, 12f)
+                // Horizontally mirrored replay open-ring arrow (clockwise, arrowhead at top-center)
+                moveTo(12f, 5f)
+                verticalLineTo(1.5f)
+                lineTo(17f, 6.2f)
+                lineTo(12f, 10.9f)
+                verticalLineTo(7f)
+                curveTo(8.69f, 7f, 6f, 9.69f, 6f, 13f)
+                curveTo(6f, 16.31f, 8.69f, 19f, 12f, 19f)
+                curveTo(15.31f, 19f, 18f, 16.31f, 18f, 13f)
+                horizontalLineTo(20f)
+                curveTo(20f, 17.42f, 16.42f, 21f, 12f, 21f)
+                curveTo(7.58f, 21f, 4f, 17.42f, 4f, 13f)
+                curveTo(4f, 8.58f, 7.58f, 5f, 12f, 5f)
                 close()
             }
         }

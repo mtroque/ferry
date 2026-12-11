@@ -10,7 +10,10 @@ import dev.ferry.app.data.EpisodeEntity
 import dev.ferry.app.data.SettingsStore
 import dev.ferry.app.media.EpisodeId
 import dev.ferry.app.net.AgentApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -255,6 +258,7 @@ class DownloadRepository(
                         var written = if (appending) have else 0
                         var lastReport = 0L
                         while (true) {
+                            currentCoroutineContext().ensureActive()
                             val read = input.read(buffer)
                             if (read <= 0) break
                             out.write(buffer, 0, read)
@@ -307,6 +311,20 @@ class DownloadRepository(
                 )
             }
             true
+        } catch (e: CancellationException) {
+            // Preserve partial bytes and return to QUEUED so stopping downloads never
+            // falsely flags an episode as FAILED.
+            downloads.byId(episodeId)?.let {
+                downloads.upsert(
+                    it.copy(
+                        state = DownloadState.QUEUED,
+                        bytesDownloaded = if (file.isFile) file.length() else 0,
+                        error = null,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            throw e
         } catch (e: Exception) {
             downloads.byId(episodeId)?.let {
                 downloads.upsert(

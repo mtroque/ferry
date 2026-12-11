@@ -224,12 +224,13 @@ fun registerApkSync(variant: String) {
                     if (skipped) "[apk-sync] already up to date: ferry-$versionName-$variant.apk"
                     else "[apk-sync] uploaded ferry-$versionName-$variant.apk",
                 )
-                // Remove any older APKs in the remote folder so only the latest remains.
+                // Remove any older APKs of the same variant in the remote folder so only
+                // the latest remains without clobbering the other build variant.
                 val fileName = "ferry-$versionName-$variant.apk"
                 val cleanup = ProcessBuilder(
                     "rclone", "delete", apkRemote,
                     "--filter", "- $fileName",
-                    "--filter", "+ *.apk",
+                    "--filter", "+ *-$variant.apk",
                     "--filter", "- *",
                 ).redirectErrorStream(true).start()
                 val cleanupOut = cleanup.inputStream.bufferedReader().readText().trim()

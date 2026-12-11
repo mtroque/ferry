@@ -217,13 +217,23 @@ class DownloadService : Service() {
         /** Start a window check. Safe to call repeatedly; the service de-duplicates. */
         fun start(context: Context) {
             val intent = Intent(context, DownloadService::class.java)
-            context.startForegroundService(intent)
+            try {
+                context.startForegroundService(intent)
+            } catch (_: IllegalStateException) {
+                // On Android 12+ (targetSdk 31+), background WorkManager ticks cannot start
+                // a foreground service while the app is backgrounded; the next foreground
+                // open will pick up the queued window cleanly.
+            }
         }
 
         fun stop(context: Context) {
-            context.startService(
-                Intent(context, DownloadService::class.java).setAction(ACTION_STOP),
-            )
+            try {
+                context.startService(
+                    Intent(context, DownloadService::class.java).setAction(ACTION_STOP),
+                )
+            } catch (_: IllegalStateException) {
+                // Service is not running or cannot be started from background.
+            }
         }
     }
 }

@@ -14,6 +14,9 @@ import dev.ferry.app.net.HttpProvider
 import dev.ferry.app.net.ServerApi
 import dev.ferry.app.sync.SyncRepository
 import dev.ferry.app.sync.SyncScheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 /**
  * Hand-rolled container. One user, one process, a handful of singletons - a DI
@@ -42,6 +45,9 @@ class FerryApp : Application(), Configuration.Provider {
 }
 
 class FerryContainer(app: Application) {
+    /** Process-lived scope for durability writes (e.g. final playback progress on Activity destroy). */
+    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     val settings: SettingsStore = SettingsStore(app)
     val database: FerryDatabase = FerryDatabase.build(app)
 

@@ -70,6 +70,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -92,6 +93,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 /**
@@ -113,6 +115,7 @@ class PlayerActivity : ComponentActivity(), MpvPlayer.Listener {
     private var episode: EpisodeEntity? = null
     @Volatile private var durationMs: Long = 0
     @Volatile private var positionMs: Long = 0
+    private val saveLock = Any()
     private var lastSavedMs: Long = -1
     private var lastSavedEpisodeId: String = ""
     private var lastSaveAt: Long = 0
@@ -121,7 +124,7 @@ class PlayerActivity : ComponentActivity(), MpvPlayer.Listener {
     private var hasPausedOnce = false
     private var dismissedRemoteSyncKey: String? = null
     private var pendingNextEpisode: Pair<EpisodeEntity, File>? = null
-    @Volatile private var advancingEpisode = false
+    private val advancingEpisode = AtomicBoolean(false)
     @Volatile private var autoSkipIntro = false
     @Volatile private var autoResumeCrossDevice = false
     @Volatile private var autoPlayNext = true
@@ -513,23 +516,41 @@ class PlayerActivity : ComponentActivity(), MpvPlayer.Listener {
         }
     }
 
-    private fun savePosition() {
+    private fun savePosition(enqueueSync: Boolean = false) {
         val currentId = episodeId
         val current = positionMs
-        if (currentId.isBlank() || current <= 0) return
-        // Never re-save an unchanged position (e.g., locking the tablet and later closing
-        // the paused player must not stamp a fresh timestamp on a stale position).
-        if (current == lastSavedMs && currentId == lastSavedEpisodeId) return
-        lastSavedMs = current
-        lastSavedEpisodeId = currentId
-        lastSaveAt = System.currentTimeMillis()
-
+        if (currentId.isBlank() || current <= 0) {
+            if (enqueueSync) SyncScheduler.enqueueNow(applicationContext)
+            return
+        }
         val duration = if (durationMs > 0) durationMs else player.durationMs()
-        lifecycleScope.launch {
-            ferry.sync.recordProgress(currentId, current, duration)
-            if (!markedWatched && PlaybackPolicy.shouldMarkWatched(current, duration)) {
-                markedWatched = true
-                ferry.sync.recordWatched(currentId)
+        val shouldMarkWatched: Boolean
+        synchronized(saveLock) {
+            // Never re-save an unchanged position (e.g., locking the tablet and later closing
+            // the paused player must not stamp a fresh timestamp on a stale position).
+            if (current == lastSavedMs && currentId == lastSavedEpisodeId) {
+                if (enqueueSync) SyncScheduler.enqueueNow(applicationContext)
+                return
+            }
+            lastSavedMs = current
+            lastSavedEpisodeId = currentId
+            lastSaveAt = System.currentTimeMillis()
+            shouldMarkWatched = !markedWatched && PlaybackPolicy.shouldMarkWatched(current, duration)
+            if (shouldMarkWatched) markedWatched = true
+        }
+
+        // Launch on appScope rather than lifecycleScope so onPause/onDestroy saves are
+        // not cancelled mid-flight when the Activity tears down, and enqueue sync only
+        // after the Room write has committed.
+        val appCtx = applicationContext
+        val syncRepo = ferry.sync
+        ferry.appScope.launch {
+            syncRepo.recordProgress(currentId, current, duration)
+            if (shouldMarkWatched) {
+                syncRepo.recordWatched(currentId)
+            }
+            if (enqueueSync) {
+                SyncScheduler.enqueueNow(appCtx)
             }
         }
     }
@@ -662,8 +683,7 @@ class PlayerActivity : ComponentActivity(), MpvPlayer.Listener {
     }
 
     private fun handleEndFile(forceAdvance: Boolean) {
-        if (advancingEpisode) return
-        advancingEpisode = true
+        if (!advancingEpisode.compareAndSet(false, true)) return
         val finishedId = episodeId
         val current = episode
         val finalDuration = if (durationMs > 0) durationMs else player.durationMs()
@@ -718,7 +738,7 @@ class PlayerActivity : ComponentActivity(), MpvPlayer.Listener {
                     )
                 }
             }
-            advancingEpisode = false
+            advancingEpisode.set(false)
         }
     }
 
@@ -734,18 +754,16 @@ class PlayerActivity : ComponentActivity(), MpvPlayer.Listener {
     override fun onPause() {
         // Backgrounding is the most common way playback ends, so it must save and push.
         hasPausedOnce = true
-        savePosition()
+        savePosition(enqueueSync = true)
         player.setPaused(true)
-        SyncScheduler.enqueueNow(applicationContext)
         super.onPause()
     }
 
     override fun onDestroy() {
-        savePosition()
+        // Playback just ended: save and push whatever the queue is holding so the other
+        // device sees this position and recomputes its own download window from it.
+        savePosition(enqueueSync = true)
         player.destroy()
-        // Playback just ended: push whatever the queue is holding, so the other device
-        // sees this position - and recomputes its own download window from it.
-        SyncScheduler.enqueueNow(applicationContext)
         super.onDestroy()
     }
 
@@ -1059,7 +1077,7 @@ private fun PlayerScreen(
                 ) {
                     TransportButton(
                         icon = PlayerIcons.Rewind,
-                        label = "-10s",
+                        label = "-10",
                         contentDescription = "Rewind 10 seconds",
                         onClick = {
                             bumpControlsTimer()
@@ -1086,7 +1104,7 @@ private fun PlayerScreen(
                     }
                     TransportButton(
                         icon = PlayerIcons.Forward,
-                        label = "+10s",
+                        label = "+10",
                         contentDescription = "Forward 10 seconds",
                         onClick = {
                             bumpControlsTimer()
@@ -1471,24 +1489,28 @@ private fun TransportButton(
     contentDescription: String,
     onClick: () -> Unit,
 ) {
-    Column(
+    Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
+            .size(60.dp)
+            .clip(CircleShape)
             .background(Color.Black.copy(alpha = 0.45f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = Color.White,
-            modifier = Modifier.size(28.dp),
+            modifier = Modifier.size(44.dp),
         )
         Text(
             text = label,
             color = Color.White,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.3).sp,
+            ),
+            modifier = Modifier.padding(top = 3.dp),
         )
     }
 }

@@ -14,6 +14,10 @@ import dev.ferry.app.net.EpisodeStateDto
 import dev.ferry.app.net.PlaybackPreferencesDto
 import dev.ferry.app.net.SyncTransport
 import dev.ferry.app.net.SyncEventDto
+import dev.ferry.app.player.PlaybackPolicy
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import dev.ferry.app.net.WATCHED_THRESHOLD
 import kotlinx.coroutines.flow.Flow
 
@@ -101,8 +105,10 @@ class SyncRepository(
      * `hasMore` is the only thing that changed about the protocol - the cursor was
      * already "the last seq you saw", so paging needed no new concept.
      */
-    suspend fun flush(): FlushResult? {
-        if (!settings.current().configured) return null
+    private val flushMutex = Mutex()
+
+    suspend fun flush(): FlushResult? = flushMutex.withLock {
+        if (!settings.current().configured) return@withLock null
 
         var pushed = 0
         var applied = 0
@@ -125,9 +131,11 @@ class SyncRepository(
                 .takeIf { it.isNotEmpty() }
             val response = try {
                 api.sync(cursor, batch.map { it.toDto(currentSettings.deviceId) }, localShowPrefs)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Rows stay in the queue. The next flush retries them.
-                return null
+                return@withLock null
             }
 
             // Acknowledged only after a 2xx.
@@ -161,11 +169,13 @@ class SyncRepository(
 
             val queueDrained = batch.size < batchSize
             if (queueDrained && !response.hasMore) {
-                return FlushResult(pushed, applied, events.depth())
+                return@withLock FlushResult(pushed, applied, events.depth())
             }
             // A server that always claims hasMore would otherwise spin for ever.
-            if (pages > MAX_PAGES) return FlushResult(pushed, applied, events.depth())
+            if (pages > MAX_PAGES) return@withLock FlushResult(pushed, applied, events.depth())
         }
+        @Suppress("UNREACHABLE_CODE")
+        null
     }
 
     private suspend fun applyCatalog(dto: CatalogEpisodeDto) {
@@ -241,7 +251,7 @@ class SyncRepository(
 }
 
 fun crossesWatchedThreshold(positionMs: Long, durationMs: Long): Boolean =
-    durationMs > 0 && positionMs >= durationMs * WATCHED_THRESHOLD
+    PlaybackPolicy.shouldMarkWatched(positionMs, durationMs)
 
 private fun EventEntity.toDto(deviceId: String): SyncEventDto = when (type) {
     "progress" -> SyncEventDto(

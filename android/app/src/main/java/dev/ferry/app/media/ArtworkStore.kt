@@ -33,7 +33,8 @@ class ArtworkStore(
             size > MEMORY_ENTRIES
     }
     private val memoryLock = Mutex()
-    private val inFlight = mutableMapOf<String, Mutex>()
+    private class Gate(val mutex: Mutex = Mutex(), var waiters: Int = 0)
+    private val inFlight = mutableMapOf<String, Gate>()
     private val inFlightLock = Mutex()
 
     private fun dir(): File = File(context.filesDir, "artwork").apply { mkdirs() }
@@ -49,18 +50,30 @@ class ArtworkStore(
     suspend fun load(artworkId: String): Bitmap? {
         memoryLock.withLock { memory[artworkId] }?.let { return it }
 
-        // One fetch per id, however many list rows ask at once.
-        val gate = inFlightLock.withLock { inFlight.getOrPut(artworkId) { Mutex() } }
-        return gate.withLock {
-            memoryLock.withLock { memory[artworkId] }?.let { return@withLock it }
+        // One fetch per id, however many list rows ask at once. Ref-counted so entries
+        // are removed once all waiters finish rather than accumulating for the process lifetime.
+        val gate = inFlightLock.withLock {
+            inFlight.getOrPut(artworkId) { Gate() }.also { it.waiters += 1 }
+        }
+        return try {
+            gate.mutex.withLock {
+                memoryLock.withLock { memory[artworkId] }?.let { return@withLock it }
 
-            val bitmap = withContext(Dispatchers.IO) {
-                val file = fileFor(artworkId)
-                val bytes = if (file.isFile) file.readBytes() else fetch(artworkId, file)
-                bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                val bitmap = withContext(Dispatchers.IO) {
+                    val file = fileFor(artworkId)
+                    val bytes = if (file.isFile) file.readBytes() else fetch(artworkId, file)
+                    bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                }
+                if (bitmap != null) memoryLock.withLock { memory[artworkId] = bitmap }
+                bitmap
             }
-            if (bitmap != null) memoryLock.withLock { memory[artworkId] = bitmap }
-            bitmap
+        } finally {
+            inFlightLock.withLock {
+                gate.waiters -= 1
+                if (gate.waiters <= 0 && inFlight[artworkId] === gate) {
+                    inFlight.remove(artworkId)
+                }
+            }
         }
     }
 

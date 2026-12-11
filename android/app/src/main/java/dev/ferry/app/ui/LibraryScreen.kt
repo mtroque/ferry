@@ -110,6 +110,9 @@ fun FerryApp(state: LibraryUiState, viewModel: LibraryViewModel) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (!showSettings) {
+                if (state.busy && state.enrolled) {
+                    SyncingBanner()
+                }
                 state.activeDownload?.let { active ->
                     ActiveDownloadBanner(active)
                 }
@@ -134,6 +137,37 @@ fun FerryApp(state: LibraryUiState, viewModel: LibraryViewModel) {
             }
         }
     }
+}
+
+@Composable
+private fun SyncingBanner() {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = UiIcons.Sync,
+                    contentDescription = "Syncing",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "Syncing…",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            )
+        }
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 @Composable
@@ -190,9 +224,12 @@ private fun ActiveDownloadBanner(active: ActiveDownloadUi) {
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun AdaptiveLibrary(state: LibraryUiState, viewModel: LibraryViewModel) {
+    // Keep pull-down-to-refresh gesture support while suppressing the floating circular
+    // spinner — sync status is shown in the top SyncingBanner bar instead.
     PullToRefreshBox(
         isRefreshing = state.busy,
         onRefresh = { viewModel.syncNow() },
+        indicator = {},
         modifier = Modifier.fillMaxSize(),
     ) {
         if (state.shows.isEmpty()) {

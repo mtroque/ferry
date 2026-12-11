@@ -222,41 +222,51 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
      * When [retryFailed] is true (explicit pull-to-refresh), any failed downloads are
      * also re-queued and retried.
      */
+    private var refreshJob: kotlinx.coroutines.Job? = null
+
+    private fun applyWindowStatus(status: dev.ferry.app.download.DownloadRepository.WindowStatus) {
+        window.value = WindowUiState(
+            targetSize = status.target.size,
+            missing = status.missing,
+            shortfallGb = status.shortfallBytes / (1024 * 1024 * 1024),
+            fitsEverything = status.fitsEverything,
+        )
+        inWindow.value = status.target.mapTo(HashSet()) { it.episodeId }
+    }
+
     fun refresh(retryFailed: Boolean = false) {
-        viewModelScope.launch {
+        if (!retryFailed && refreshJob?.isActive == true) return
+        refreshJob = viewModelScope.launch {
             busy.value = true
-            val flushed = container.sync.flush()
-            val settings = container.settings.current()
+            try {
+                val flushed = container.sync.flush()
+                val settings = container.settings.current()
 
-            val retried = if (retryFailed) container.downloads.retryFailed() else 0
-            val status = container.downloads.refreshWindow()
-            window.value = WindowUiState(
-                targetSize = status.target.size,
-                missing = status.missing,
-                shortfallGb = status.shortfallBytes / (1024 * 1024 * 1024),
-                fitsEverything = status.fitsEverything,
-            )
-            inWindow.value = status.target.mapTo(HashSet()) { it.episodeId }
+                val retried = if (retryFailed) container.downloads.retryFailed() else 0
+                val status = container.downloads.refreshWindow()
+                applyWindowStatus(status)
 
-            val reachable = if (settings.agentUrl.isNotBlank()) {
-                container.agentApi.reachable()
-            } else {
-                false
+                val reachable = if (settings.agentUrl.isNotBlank()) {
+                    container.agentApi.reachable()
+                } else {
+                    false
+                }
+                pcOnline.value = reachable
+
+                if (reachable && status.plan.fetch.isNotEmpty() && (settings.autoDownload || retried > 0)) {
+                    DownloadService.start(getApplication())
+                }
+
+                message.value = when {
+                    flushed == null && settings.configured ->
+                        "Server unreachable — queue kept"
+                    flushed != null && flushed.pushed > 0 -> "Synced ${flushed.pushed} event(s)"
+                    status.pruned > 0 -> "Freed ${status.pruned} watched episode(s)"
+                    else -> null
+                }
+            } finally {
+                busy.value = false
             }
-            pcOnline.value = reachable
-
-            if (reachable && status.plan.fetch.isNotEmpty() && (settings.autoDownload || retried > 0)) {
-                DownloadService.start(getApplication())
-            }
-
-            message.value = when {
-                flushed == null && settings.configured ->
-                    "Server unreachable — queue kept"
-                flushed != null && flushed.pushed > 0 -> "Synced ${flushed.pushed} event(s)"
-                status.pruned > 0 -> "Freed ${status.pruned} watched episode(s)"
-                else -> null
-            }
-            busy.value = false
         }
     }
 
@@ -285,13 +295,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             container.settings.setShowAutoDownload(show, enabled)
             val currentSettings = container.settings.current()
             val status = container.downloads.refreshWindow()
-            window.value = WindowUiState(
-                targetSize = status.target.size,
-                missing = status.missing,
-                shortfallGb = status.shortfallBytes / (1024 * 1024 * 1024),
-                fitsEverything = status.fitsEverything,
-            )
-            inWindow.value = status.target.mapTo(HashSet()) { it.episodeId }
+            applyWindowStatus(status)
             if (enabled && pcOnline.value && currentSettings.autoDownload && status.plan.fetch.isNotEmpty()) {
                 DownloadService.start(getApplication())
             }
@@ -339,11 +343,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun updateAutoDownload(enabled: Boolean) {
         viewModelScope.launch {
             container.settings.update(autoDownload = enabled)
-            if (enabled && pcOnline.value) {
-                val status = container.downloads.refreshWindow()
-                if (status.plan.fetch.isNotEmpty()) {
-                    DownloadService.start(getApplication())
-                }
+            val status = container.downloads.refreshWindow()
+            applyWindowStatus(status)
+            if (enabled && pcOnline.value && status.plan.fetch.isNotEmpty()) {
+                DownloadService.start(getApplication())
             }
         }
     }
@@ -352,13 +355,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             container.settings.update(downloadWindowSize = size)
             val status = container.downloads.refreshWindow()
-            window.value = WindowUiState(
-                targetSize = status.target.size,
-                missing = status.missing,
-                shortfallGb = status.shortfallBytes / (1024 * 1024 * 1024),
-                fitsEverything = status.fitsEverything,
-            )
-            inWindow.value = status.target.mapTo(HashSet()) { it.episodeId }
+            applyWindowStatus(status)
             val currentSettings = container.settings.current()
             if (pcOnline.value && currentSettings.autoDownload && status.plan.fetch.isNotEmpty()) {
                 DownloadService.start(getApplication())

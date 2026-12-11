@@ -377,6 +377,35 @@ object UiIcons {
         }
     }
 
+    val Sync: ImageVector by lazy {
+        icon("Sync") {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 4f)
+                verticalLineTo(1f)
+                lineTo(8f, 5f)
+                lineTo(12f, 9f)
+                verticalLineTo(6f)
+                curveTo(15.31f, 6f, 18f, 8.69f, 18f, 12f)
+                curveTo(18f, 13.01f, 17.75f, 13.97f, 17.3f, 14.8f)
+                lineTo(18.76f, 16.26f)
+                curveTo(19.54f, 15.03f, 20f, 13.57f, 20f, 12f)
+                curveTo(20f, 7.58f, 16.42f, 4f, 12f, 4f)
+                close()
+                moveTo(12f, 18f)
+                curveTo(8.69f, 18f, 6f, 15.31f, 6f, 12f)
+                curveTo(6f, 10.99f, 6.25f, 10.03f, 6.7f, 9.2f)
+                lineTo(5.24f, 7.74f)
+                curveTo(4.46f, 8.97f, 4f, 10.43f, 4f, 12f)
+                curveTo(4f, 16.42f, 7.58f, 20f, 12f, 20f)
+                verticalLineTo(23f)
+                lineTo(16f, 19f)
+                lineTo(12f, 15f)
+                verticalLineTo(18f)
+                close()
+            }
+        }
+    }
+
     val Edit: ImageVector by lazy {
         icon("Edit") {
             path(fill = SolidColor(Color.White)) {

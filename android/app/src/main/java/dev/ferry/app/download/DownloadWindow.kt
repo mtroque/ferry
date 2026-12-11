@@ -35,6 +35,10 @@ object DownloadWindow {
     val showOrder: Comparator<EpisodeEntity> =
         compareBy({ it.season }, { it.episode }, { it.episodeId })
 
+    /** Order across shows: alphabetical by show name, then show order within each show. */
+    private val targetOrder: Comparator<EpisodeEntity> =
+        compareBy<EpisodeEntity> { it.show }.then(showOrder)
+
     /**
      * The target set: the first [size] unwatched episodes of each enabled show, in show order.
      *
@@ -49,7 +53,7 @@ object DownloadWindow {
         excludedShows: Set<String> = emptySet(),
     ): List<EpisodeEntity> =
         episodes
-            .filter { it.removedAt == null && !it.watched && it.show !in excludedShows }
+            .filter { it.availableOnPc && it.removedAt == null && !it.watched && it.show !in excludedShows }
             .groupBy { it.show }
             .toSortedMap()
             .values
@@ -100,7 +104,7 @@ object DownloadWindow {
         val held = mutableListOf<EpisodeEntity>()
         var shortfall = 0L
 
-        for (episode in target.sortedWith(showOrder)) {
+        for (episode in target.sortedWith(targetOrder)) {
             if (episode.episodeId in have) {
                 held += episode
                 continue
@@ -112,10 +116,10 @@ object DownloadWindow {
 
             if (need > budget) {
                 skipped += episode
-                shortfall += need - budget.coerceAtLeast(0)
-                // Keep walking so the shortfall accounts for the whole target set, but
-                // never spend a budget that is already gone.
-                budget = minOf(budget, 0)
+                // Include any existing reserve deficit once (when budget starts negative),
+                // then zero the budget so each subsequent skipped episode adds its full need.
+                shortfall += need - budget
+                budget = 0
                 continue
             }
             budget -= need
