@@ -341,6 +341,13 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun resetProgress(row: EpisodeRow) {
+        viewModelScope.launch {
+            container.sync.recordResetProgress(row.episode.episodeId)
+            refresh()
+        }
+    }
+
     /** A per-episode override, kept because it is two lines and occasionally useful. */
     fun deleteDownload(episodeId: String) {
         viewModelScope.launch {

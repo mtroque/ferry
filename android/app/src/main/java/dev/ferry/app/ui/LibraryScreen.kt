@@ -836,6 +836,15 @@ private fun StandaloneMovieCard(
                                         viewModel.toggleWatched(movie)
                                     },
                                 )
+                                if (episode.positionMs > 0L && !episode.watched) {
+                                    DropdownMenuItem(
+                                        text = { Text("Reset progress") },
+                                        onClick = {
+                                            menuExpanded = false
+                                            viewModel.resetProgress(movie)
+                                        },
+                                    )
+                                }
                                 if (haveLocal) {
                                     DropdownMenuItem(
                                         text = { Text("Remove local copy") },
@@ -1322,6 +1331,15 @@ private fun MovieRowItem(
                             viewModel.toggleWatched(row)
                         },
                     )
+                    if (episode.positionMs > 0L && !episode.watched) {
+                        DropdownMenuItem(
+                            text = { Text("Reset progress") },
+                            onClick = {
+                                menuExpanded = false
+                                viewModel.resetProgress(row)
+                            },
+                        )
+                    }
                     if (haveLocal) {
                         DropdownMenuItem(
                             text = { Text("Remove local copy") },
@@ -2180,6 +2198,15 @@ private fun EpisodeRowItem(row: EpisodeRow, viewModel: LibraryViewModel, onPlay:
                             viewModel.toggleWatched(row)
                         },
                     )
+                    if (episode.positionMs > 0L && !episode.watched) {
+                        DropdownMenuItem(
+                            text = { Text("Reset progress") },
+                            onClick = {
+                                menuExpanded = false
+                                viewModel.resetProgress(row)
+                            },
+                        )
+                    }
                     if (haveLocal) {
                         DropdownMenuItem(
                             text = { Text("Remove local copy") },

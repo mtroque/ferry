@@ -78,6 +78,34 @@ class SyncRepository(
         }
     }
 
+    /**
+     * Reset an episode or movie back to unwatched at 0 ms, even when it only had partial
+     * progress (`watched == false`, `positionMs > 0`).
+     *
+     * Because the server's progress merge is furthest-position-wins and `unwatched` only
+     * fires from `watched == true`, resetting partial progress enqueues a `watched` at `at`
+     * followed by `unwatched` at `at + 1`. The server folds both into a single change row
+     * (`positionMs = 0, watched = false, watchedAt = at + 1`) and rejects older progress
+     * from other devices with `ev.at <= watchedAt`.
+     */
+    suspend fun recordResetProgress(episodeId: String) {
+        val existing = episodes.byId(episodeId)
+        val at = maxOf(now(), (existing?.watchedAt ?: -1L) + 1L)
+        val resetAt: Long
+        if (existing?.watched == true) {
+            events.enqueue(EventEntity(type = "unwatched", episodeId = episodeId, positionMs = 0, durationMs = 0, at = at, createdAt = at))
+            resetAt = at
+        } else {
+            events.enqueue(EventEntity(type = "watched", episodeId = episodeId, positionMs = 0, durationMs = 0, at = at, createdAt = at))
+            resetAt = at + 1L
+            events.enqueue(EventEntity(type = "unwatched", episodeId = episodeId, positionMs = 0, durationMs = 0, at = resetAt, createdAt = resetAt))
+        }
+        if (existing != null) {
+            episodes.setWatched(episodeId, watched = false, at = resetAt)
+            episodes.forceProgress(episodeId, positionMs = 0L, at = maxOf(existing.stateAt, resetAt))
+        }
+    }
+
     private suspend fun markWatchedLocally(episodeId: String, at: Long) {
         val existing = episodes.byId(episodeId) ?: return
         // Mirrors the server rule: ties go to watched, and a stale event cannot
