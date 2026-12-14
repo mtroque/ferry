@@ -33,7 +33,7 @@ interface EpisodeDao {
     @Query(
         """
         UPDATE episodes SET
-          show = :show, season = :season, episode = :episode, title = :title,
+          show = :show, mediaType = :mediaType, season = :season, episode = :episode, title = :title,
           sizeBytes = :sizeBytes, durationMs = :durationMs, relPath = :relPath,
           posterId = :posterId, thumbId = :thumbId,
           availableOnPc = :availableOnPc, removedAt = :removedAt
@@ -43,6 +43,7 @@ interface EpisodeDao {
     suspend fun updateCatalogFields(
         episodeId: String,
         show: String,
+        mediaType: String,
         season: Int,
         episode: Int,
         title: String,

@@ -14,6 +14,8 @@ import androidx.room.PrimaryKey
 data class EpisodeEntity(
     @PrimaryKey val episodeId: String,
     val show: String,
+    /** "series" or "movie" — defaults to "series" for existing rows and older servers. */
+    val mediaType: String = "series",
     val season: Int,
     val episode: Int,
     val title: String,
@@ -35,7 +37,9 @@ data class EpisodeEntity(
     val stateAt: Long = -1,
     val watched: Boolean = false,
     val watchedAt: Long? = null,
-)
+) {
+    val isMovie: Boolean get() = mediaType == "movie"
+}
 
 /**
  * The offline event queue. Every playback event lands here **before** any network

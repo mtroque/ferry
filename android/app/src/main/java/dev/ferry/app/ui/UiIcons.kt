@@ -406,6 +406,61 @@ object UiIcons {
         }
     }
 
+    val Movie: ImageVector by lazy {
+        icon("Movie") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(18f, 4f)
+                lineTo(20f, 8f)
+                horizontalLineTo(17f)
+                lineTo(15f, 4f)
+                horizontalLineTo(13f)
+                lineTo(15f, 8f)
+                horizontalLineTo(12f)
+                lineTo(10f, 4f)
+                horizontalLineTo(8f)
+                lineTo(10f, 8f)
+                horizontalLineTo(7f)
+                lineTo(5f, 4f)
+                horizontalLineTo(4f)
+                curveTo(2.9f, 4f, 2.01f, 4.9f, 2.01f, 6f)
+                lineTo(2f, 18f)
+                curveTo(2f, 19.1f, 2.9f, 20f, 4f, 20f)
+                horizontalLineTo(20f)
+                curveTo(21.1f, 20f, 22f, 19.1f, 22f, 18f)
+                verticalLineTo(4f)
+                horizontalLineTo(18f)
+                close()
+            }
+        }
+    }
+
+    val Tv: ImageVector by lazy {
+        icon("Tv") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(21f, 3f)
+                horizontalLineTo(3f)
+                curveTo(1.9f, 3f, 1f, 3.9f, 1f, 5f)
+                verticalLineTo(17f)
+                curveTo(1f, 18.1f, 1.9f, 19f, 3f, 19f)
+                horizontalLineTo(8f)
+                verticalLineTo(21f)
+                horizontalLineTo(16f)
+                verticalLineTo(19f)
+                horizontalLineTo(21f)
+                curveTo(22.1f, 19f, 22.99f, 18.1f, 22.99f, 17f)
+                lineTo(23f, 5f)
+                curveTo(23f, 3.9f, 22.1f, 3f, 21f, 3f)
+                close()
+                moveTo(21f, 17f)
+                horizontalLineTo(3f)
+                verticalLineTo(5f)
+                horizontalLineTo(21f)
+                verticalLineTo(17f)
+                close()
+            }
+        }
+    }
+
     val Edit: ImageVector by lazy {
         icon("Edit") {
             path(fill = SolidColor(Color.White)) {

@@ -6,10 +6,12 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [EpisodeEntity::class, EventEntity::class, DownloadEntity::class, MetaEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 @TypeConverters(Converters::class)
@@ -22,10 +24,17 @@ abstract class FerryDatabase : RoomDatabase() {
     companion object {
         const val KEY_CURSOR = "sync_cursor"
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE episodes ADD COLUMN mediaType TEXT NOT NULL DEFAULT 'series'")
+            }
+        }
+
         fun build(context: Context): FerryDatabase =
             Room.databaseBuilder(context, FerryDatabase::class.java, "ferry.db")
                 // The queue must survive upgrades: losing it loses watched state that
                 // has not reached the server yet.
+                .addMigrations(MIGRATION_1_2)
                 .build()
     }
 }

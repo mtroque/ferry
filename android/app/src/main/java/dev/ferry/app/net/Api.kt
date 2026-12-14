@@ -30,6 +30,7 @@ data class ArtworkRefsDto(val poster: String? = null, val thumb: String? = null,
 data class CatalogEpisodeDto(
     val id: String,
     val show: String,
+    val mediaType: String = "series",
     val season: Int,
     val episode: Int,
     val title: String,

@@ -8,8 +8,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import dev.ferry.app.R
@@ -70,6 +72,25 @@ class DownloadService : Service() {
 
         work = scope.launch {
             val container = applicationContext.ferry
+            // Hold a partial WakeLock and Wi-Fi lock while transferring so Android does not
+            // throttle or suspend the LAN download when the user leaves the app or locks
+            // the screen. Released unconditionally in finally.
+            val wakeLock = runCatching {
+                getSystemService(PowerManager::class.java)
+                    ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ferry:DownloadService")
+                    ?.apply { acquire(60 * 60 * 1000L) }
+            }.getOrNull()
+            val wifiLock = runCatching {
+                @Suppress("DEPRECATION")
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                applicationContext.getSystemService(WifiManager::class.java)
+                    ?.createWifiLock(mode, "ferry:DownloadService")
+                    ?.apply { acquire() }
+            }.getOrNull()
             try {
                 // No point starting a transfer if the PC is off or we are away from home.
                 if (!container.agentApi.reachable()) {
@@ -100,15 +121,23 @@ class DownloadService : Service() {
                                 if (progress.totalBytes > 0) {
                                     (progress.bytesDownloaded * 100 / progress.totalBytes).toInt()
                                 } else 0
-                            val seasonCode = progress.episode.season.toString().padStart(2, '0')
-                            val epCode = progress.episode.episode.toString().padStart(2, '0')
+                            val ep = progress.episode
+                            val itemLabel = when {
+                                ep.isMovie && ep.show != ep.title -> "${ep.show} · ${ep.title}"
+                                ep.isMovie -> ep.title
+                                else -> {
+                                    val seasonCode = ep.season.toString().padStart(2, '0')
+                                    val epCode = ep.episode.toString().padStart(2, '0')
+                                    "${ep.show} · S${seasonCode}E${epCode}"
+                                }
+                            }
                             notify(
                                 getString(
                                     R.string.download_progress_title,
                                     progress.indexInRun + 1,
                                     progress.totalInRun,
                                 ),
-                                "${progress.episode.show} · S${seasonCode}E${epCode} · $percent%",
+                                "$itemLabel · $percent%",
                                 percent,
                             )
                         },
@@ -130,6 +159,8 @@ class DownloadService : Service() {
                     )
                 }
             } finally {
+                runCatching { if (wifiLock?.isHeld == true) wifiLock.release() }
+                runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
                 stopSelf()
             }
         }
@@ -214,15 +245,20 @@ class DownloadService : Service() {
                 .createNotificationChannel(channel)
         }
 
-        /** Start a window check. Safe to call repeatedly; the service de-duplicates. */
-        fun start(context: Context) {
+        /**
+         * Start a window check in the foreground service. Safe to call repeatedly; the
+         * service de-duplicates. Returns true if the foreground service started, or false
+         * if Android 12+ blocked starting a foreground service from the background (in
+         * which case [DownloadCheckWorker] falls back to running Range-resumable downloads
+         * directly inside WorkManager).
+         */
+        fun start(context: Context): Boolean {
             val intent = Intent(context, DownloadService::class.java)
-            try {
+            return try {
                 context.startForegroundService(intent)
+                true
             } catch (_: IllegalStateException) {
-                // On Android 12+ (targetSdk 31+), background WorkManager ticks cannot start
-                // a foreground service while the app is backgrounded; the next foreground
-                // open will pick up the queued window cleanly.
+                false
             }
         }
 

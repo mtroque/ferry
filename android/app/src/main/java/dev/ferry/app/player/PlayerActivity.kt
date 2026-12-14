@@ -423,8 +423,16 @@ class PlayerActivity : ComponentActivity(), MpvPlayer.Listener {
         introAutoSkip.onEpisodeLoading(target.episodeId)
         uiState.update {
             it.copy(
-                title = "${target.show} · S${target.season.toString().padStart(2, '0')}E${target.episode.toString().padStart(2, '0')}",
-                subtitle = target.title,
+                title = if (target.isMovie) {
+                    target.title
+                } else {
+                    "${target.show} · S${target.season.toString().padStart(2, '0')}E${target.episode.toString().padStart(2, '0')}"
+                },
+                subtitle = if (target.isMovie) {
+                    if (target.show != target.title) target.show else ""
+                } else {
+                    target.title
+                },
                 durationMs = durationMs,
                 positionMs = start,
                 paused = false,
@@ -702,7 +710,9 @@ class PlayerActivity : ComponentActivity(), MpvPlayer.Listener {
             }
 
             val nextPair = withContext(Dispatchers.IO) {
-                if (current == null) return@withContext null
+                // Movies stand on their own even when grouped by franchise; never auto-advance
+                // into the next movie when credits end.
+                if (current == null || current.isMovie) return@withContext null
                 val ordered = container.database.episodes().all()
                     .filter { it.show == current.show && it.removedAt == null }
                     .sortedWith(DownloadWindow.showOrder)

@@ -30,6 +30,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -221,6 +223,81 @@ private fun ActiveDownloadBanner(active: ActiveDownloadUi) {
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
+private enum class LibraryFilter(val label: String) {
+    ALL("All"),
+    SERIES("Series"),
+    MOVIES("Movies"),
+}
+
+@Composable
+private fun LibraryFilterBar(
+    selected: LibraryFilter,
+    seriesCount: Int,
+    moviesCount: Int,
+    onSelect: (LibraryFilter) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LibraryFilter.entries.forEach { filter ->
+            val label = when (filter) {
+                LibraryFilter.ALL -> "All"
+                LibraryFilter.SERIES -> "Series ($seriesCount)"
+                LibraryFilter.MOVIES -> "Movies ($moviesCount)"
+            }
+            FilterChip(
+                selected = selected == filter,
+                onClick = { onSelect(filter) },
+                label = {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun LibrarySectionHeader(
+    title: String,
+    icon: ImageVector,
+    count: Int,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = "$count",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun AdaptiveLibrary(state: LibraryUiState, viewModel: LibraryViewModel) {
@@ -240,7 +317,7 @@ private fun AdaptiveLibrary(state: LibraryUiState, viewModel: LibraryViewModel) 
                     .padding(24.dp),
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text("No episodes yet.", style = MaterialTheme.typography.titleMedium)
+                Text("No media yet.", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "The catalog comes from the server, so it fills in as soon as the PC has " +
@@ -252,30 +329,58 @@ private fun AdaptiveLibrary(state: LibraryUiState, viewModel: LibraryViewModel) 
             return@PullToRefreshBox
         }
 
-        var selectedShow by remember(state.shows.size) {
-            mutableStateOf(state.shows.firstOrNull()?.show)
+        var filter by remember { mutableStateOf(LibraryFilter.ALL) }
+        val activeFilter = if (state.hasBothMediaTypes) filter else LibraryFilter.ALL
+        val visibleShows = when (activeFilter) {
+            LibraryFilter.ALL -> state.shows
+            LibraryFilter.SERIES -> state.seriesShows
+            LibraryFilter.MOVIES -> state.movieShows
         }
 
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            if (maxWidth < MEDIUM_WIDTH) {
-                SinglePaneLibrary(state, viewModel)
-            } else {
-                Row(Modifier.fillMaxSize()) {
-                    ShowList(
-                        shows = state.shows,
-                        selected = selectedShow,
-                        onSelect = { selectedShow = it },
+        var selectedKey by remember(visibleShows.size, activeFilter) {
+            mutableStateOf(visibleShows.firstOrNull()?.groupKey)
+        }
+
+        Column(Modifier.fillMaxSize()) {
+            if (state.hasBothMediaTypes) {
+                LibraryFilterBar(
+                    selected = activeFilter,
+                    seriesCount = state.seriesShows.size,
+                    moviesCount = state.movieShows.size,
+                    onSelect = { filter = it },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                if (maxWidth < MEDIUM_WIDTH) {
+                    SinglePaneLibrary(
+                        state = state,
+                        filter = activeFilter,
                         viewModel = viewModel,
-                        modifier = Modifier.width(320.dp).fillMaxHeight(),
                     )
-                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    val show =
-                        state.shows.firstOrNull { it.show == selectedShow } ?: state.shows.first()
-                    ShowDetail(
-                        show = show,
-                        viewModel = viewModel,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                    )
+                } else {
+                    Row(Modifier.fillMaxSize()) {
+                        ShowList(
+                            shows = visibleShows,
+                            showSectionHeaders = activeFilter == LibraryFilter.ALL && state.hasBothMediaTypes,
+                            selected = selectedKey,
+                            onSelect = { selectedKey = it },
+                            viewModel = viewModel,
+                            modifier = Modifier.width(320.dp).fillMaxHeight(),
+                        )
+                        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        val selectedShow =
+                            visibleShows.firstOrNull { it.groupKey == selectedKey }
+                                ?: visibleShows.firstOrNull()
+                        if (selectedShow != null) {
+                            ShowDetail(
+                                show = selectedShow,
+                                viewModel = viewModel,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -320,218 +425,862 @@ private fun formatSize(sizeBytes: Long): String {
 }
 
 @Composable
-private fun SinglePaneLibrary(state: LibraryUiState, viewModel: LibraryViewModel) {
+private fun SinglePaneLibrary(
+    state: LibraryUiState,
+    filter: LibraryFilter,
+    viewModel: LibraryViewModel,
+) {
     val context = LocalContext.current
     var expandedShows by remember { mutableStateOf(emptySet<String>()) }
+    var collapsedFranchises by remember { mutableStateOf(emptySet<String>()) }
     var expandedWatched by remember { mutableStateOf(emptySet<String>()) }
+
+    val seriesList = if (filter == LibraryFilter.MOVIES) emptyList() else state.seriesShows
+    val movieList = if (filter == LibraryFilter.SERIES) emptyList() else state.movieShows
+    val showHeaders = filter == LibraryFilter.ALL && state.hasBothMediaTypes
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        items(state.shows, key = { it.show }) { show ->
-            val isShowExpanded = show.show in expandedShows
-            val next = show.nextUp
-            val nextHaveLocal = next?.download?.state == DownloadState.COMPLETE
+        if (showHeaders && seriesList.isNotEmpty()) {
+            item(key = "section-series") {
+                LibrarySectionHeader(
+                    title = "Series",
+                    icon = UiIcons.Tv,
+                    count = seriesList.size,
+                )
+            }
+        }
 
-            // One unified card containing the series header AND its expanded seasons/episodes.
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        items(seriesList, key = { it.groupKey }) { show ->
+            val isShowExpanded = show.groupKey in expandedShows
+            SeriesCard(
+                show = show,
+                isExpanded = isShowExpanded,
+                expandedWatched = expandedWatched,
+                onToggleExpand = {
+                    expandedShows = if (isShowExpanded) {
+                        expandedShows - show.groupKey
+                    } else {
+                        expandedShows + show.groupKey
+                    }
+                },
+                onToggleWatched = { seasonKey ->
+                    expandedWatched = if (seasonKey in expandedWatched) {
+                        expandedWatched - seasonKey
+                    } else {
+                        expandedWatched + seasonKey
+                    }
+                },
+                viewModel = viewModel,
+                onPlayEpisode = { episodeId ->
+                    context.startActivity(PlayerActivity.intent(context, episodeId))
+                },
+            )
+        }
+
+        if (showHeaders && movieList.isNotEmpty()) {
+            item(key = "section-movies") {
+                LibrarySectionHeader(
+                    title = "Movies",
+                    icon = UiIcons.Movie,
+                    count = movieList.size,
+                    modifier = Modifier.padding(top = if (seriesList.isNotEmpty()) 4.dp else 0.dp),
+                )
+            }
+        }
+
+        items(movieList, key = { it.groupKey }) { group ->
+            if (group.isMovieCollection) {
+                val isExpanded = group.groupKey !in collapsedFranchises
+                val watchedKey = "${group.groupKey}-watched"
+                val isWatchedExpanded = watchedKey in expandedWatched
+                MovieFranchiseCard(
+                    group = group,
+                    isExpanded = isExpanded,
+                    isWatchedExpanded = isWatchedExpanded,
+                    onToggleExpand = {
+                        collapsedFranchises = if (isExpanded) {
+                            collapsedFranchises + group.groupKey
+                        } else {
+                            collapsedFranchises - group.groupKey
+                        }
+                    },
+                    onToggleWatched = {
+                        expandedWatched = if (isWatchedExpanded) {
+                            expandedWatched - watchedKey
+                        } else {
+                            expandedWatched + watchedKey
+                        }
+                    },
+                    viewModel = viewModel,
+                    onPlayMovie = { episodeId ->
+                        context.startActivity(PlayerActivity.intent(context, episodeId))
+                    },
+                )
+            } else {
+                val movie = group.movies.firstOrNull()
+                if (movie != null) {
+                    StandaloneMovieCard(
+                        group = group,
+                        movie = movie,
+                        viewModel = viewModel,
+                        onPlay = {
+                            context.startActivity(
+                                PlayerActivity.intent(context, movie.episode.episodeId),
+                            )
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeriesCard(
+    show: ShowGroup,
+    isExpanded: Boolean,
+    expandedWatched: Set<String>,
+    onToggleExpand: () -> Unit,
+    onToggleWatched: (String) -> Unit,
+    viewModel: LibraryViewModel,
+    onPlayEpisode: (String) -> Unit,
+) {
+    val next = show.nextUp
+    val nextHaveLocal = next?.download?.state == DownloadState.COMPLETE
+
+    // One unified card containing the series header AND its expanded seasons/episodes.
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column {
+            // Clickable series summary header
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpand)
+                    .padding(16.dp),
             ) {
-                Column {
-                    // Clickable series summary header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Poster(show.posterId, viewModel, Modifier.width(84.dp))
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                expandedShows = if (isShowExpanded) {
-                                    expandedShows - show.show
-                                } else {
-                                    expandedShows + show.show
-                                }
-                            }
-                            .padding(16.dp),
+                        Modifier
+                            .weight(1f)
+                            .padding(start = 16.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.Top,
                         ) {
-                            Poster(show.posterId, viewModel, Modifier.width(84.dp))
-                            Column(
-                                Modifier
-                                    .weight(1f)
-                                    .padding(start = 16.dp),
+                            Text(
+                                text = show.show,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            )
+                            Icon(
+                                imageVector = if (isExpanded) {
+                                    UiIcons.ExpandLess
+                                } else {
+                                    UiIcons.ExpandMore
+                                },
+                                contentDescription = if (isExpanded) {
+                                    "Collapse episodes"
+                                } else {
+                                    "Expand episodes"
+                                },
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        Text(
+                            text = "${show.watchedCount} / ${show.episodeCount} watched",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+
+                        Spacer(Modifier.height(10.dp))
+
+                        if (next != null) {
+                            Text(
+                                text = nextEpisodeLabel(show, next),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = next.episode.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                            val duration = next.episode.durationMs ?: 0L
+                            if (duration > 0L && next.episode.positionMs > 0L) {
+                                LinearProgressIndicator(
+                                    progress = {
+                                        (next.episode.positionMs.toFloat() / duration)
+                                            .coerceIn(0f, 1f)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 8.dp),
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "All episodes watched",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (next != null) {
+                        PrimaryPlayResumeButton(
+                            hasStarted = show.hasStarted,
+                            haveLocal = nextHaveLocal,
+                            onClick = { onPlayEpisode(next.episode.episodeId) },
+                        )
+                    } else {
+                        Spacer(Modifier.width(1.dp))
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = if (show.downloadEnabled) "Auto-sync" else "Sync off",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Switch(
+                            checked = show.downloadEnabled,
+                            onCheckedChange = {
+                                viewModel.toggleShowDownload(show.show, it)
+                            },
+                        )
+                    }
+                }
+            }
+
+            // Unified expanded content inside the same card
+            if (isExpanded) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                ) {
+                    show.seasons.forEachIndexed { seasonIdx, season ->
+                        val seasonKey = "${show.groupKey}-${season.season}"
+                        val watchedEpisodes = season.episodes.filter { it.episode.watched }
+                        val unwatchedEpisodes =
+                            season.episodes.filterNot { it.episode.watched }
+                        val isWatchedExpanded = seasonKey in expandedWatched
+
+                        if (seasonIdx > 0) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+
+                        SeasonSectionContent(
+                            season = season,
+                            watchedEpisodes = watchedEpisodes,
+                            unwatchedEpisodes = unwatchedEpisodes,
+                            isWatchedExpanded = isWatchedExpanded,
+                            onToggleWatched = { onToggleWatched(seasonKey) },
+                            viewModel = viewModel,
+                            onPlayEpisode = onPlayEpisode,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StandaloneMovieCard(
+    group: ShowGroup,
+    movie: EpisodeRow,
+    viewModel: LibraryViewModel,
+    onPlay: () -> Unit,
+) {
+    val episode = movie.episode
+    val download = movie.download
+    val haveLocal = download?.state == DownloadState.COMPLETE
+    val status = episodeStatusVisual(movie)
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Poster(episode.posterId, viewModel, Modifier.width(84.dp))
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .padding(start = 16.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Text(
+                            text = episode.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 4.dp),
+                        )
+                        Box {
+                            IconButton(
+                                onClick = { menuExpanded = true },
+                                modifier = Modifier.size(32.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.Top,
-                                ) {
-                                    Text(
-                                        text = show.show,
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                    )
-                                    Icon(
-                                        imageVector = if (isShowExpanded) {
-                                            UiIcons.ExpandLess
-                                        } else {
-                                            UiIcons.ExpandMore
+                                Icon(
+                                    imageVector = UiIcons.MoreHoriz,
+                                    contentDescription = "Movie options",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = menuExpanded,
+                                onDismissRequest = { menuExpanded = false },
+                            ) {
+                                if (haveLocal) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (episode.positionMs > 0 && !episode.watched) "Resume"
+                                                else "Play",
+                                            )
                                         },
-                                        contentDescription = if (isShowExpanded) {
-                                            "Collapse episodes"
-                                        } else {
-                                            "Expand episodes"
+                                        onClick = {
+                                            menuExpanded = false
+                                            onPlay()
                                         },
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-
-                                Text(
-                                    text = "${show.watchedCount} / ${show.episodeCount} watched",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 2.dp),
+                                DropdownMenuItem(
+                                    text = { Text(if (episode.watched) "Mark unwatched" else "Mark watched") },
+                                    onClick = {
+                                        menuExpanded = false
+                                        viewModel.toggleWatched(movie)
+                                    },
                                 )
-
-                                Spacer(Modifier.height(10.dp))
-
-                                if (next != null) {
-                                    Text(
-                                        text = nextEpisodeLabel(show, next),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = next.episode.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(top = 2.dp),
-                                    )
-                                    val duration = next.episode.durationMs ?: 0L
-                                    if (duration > 0L && next.episode.positionMs > 0L) {
-                                        LinearProgressIndicator(
-                                            progress = {
-                                                (next.episode.positionMs.toFloat() / duration)
-                                                    .coerceIn(0f, 1f)
-                                            },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(top = 8.dp),
-                                        )
-                                    }
-                                } else {
-                                    Text(
-                                        text = "All episodes watched",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                if (haveLocal) {
+                                    DropdownMenuItem(
+                                        text = { Text("Remove local copy") },
+                                        onClick = {
+                                            menuExpanded = false
+                                            viewModel.deleteDownload(episode.episodeId)
+                                        },
                                     )
                                 }
                             }
                         }
+                    }
 
-                        Spacer(Modifier.height(14.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Spacer(Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(top = 6.dp),
+                    ) {
+                        Icon(
+                            imageVector = status.icon,
+                            contentDescription = status.contentDescription,
+                            tint = status.tint,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = status.detailText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (episode.watched) {
+                            Icon(
+                                imageVector = UiIcons.Check,
+                                contentDescription = "Watched",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
 
+                    val duration = episode.durationMs ?: 0L
+                    if (duration > 0L && episode.positionMs > 0L && !episode.watched) {
+                        LinearProgressIndicator(
+                            progress = { (episode.positionMs.toFloat() / duration).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                        )
+                    }
+                    if (download != null && download.state == DownloadState.RUNNING && download.totalBytes > 0) {
+                        LinearProgressIndicator(
+                            progress = {
+                                (download.bytesDownloaded.toFloat() / download.totalBytes).coerceIn(0f, 1f)
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PrimaryPlayResumeButton(
+                    hasStarted = episode.positionMs > 0L && !episode.watched,
+                    haveLocal = haveLocal,
+                    onClick = onPlay,
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = if (group.downloadEnabled) "Auto-sync" else "Sync off",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Switch(
+                        checked = group.downloadEnabled,
+                        onCheckedChange = {
+                            viewModel.toggleShowDownload(group.show, it)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MovieFranchiseCard(
+    group: ShowGroup,
+    isExpanded: Boolean,
+    isWatchedExpanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onToggleWatched: () -> Unit,
+    viewModel: LibraryViewModel,
+    onPlayMovie: (String) -> Unit,
+) {
+    val movies = group.movies
+    val watchedMovies = movies.filter { it.episode.watched }
+    val unwatchedMovies = movies.filterNot { it.episode.watched }
+    val movieWord = if (movies.size == 1) "movie" else "movies"
+    val subtitle = if (group.watchedCount > 0) {
+        "${movies.size} $movieWord · ${group.watchedCount} watched"
+    } else {
+        "${movies.size} $movieWord"
+    }
+
+    // Unlike series, movie franchises do NOT collapse down to a single "Play next" button:
+    // the card opens expanded by default and gives every movie its own direct play action.
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpand)
+                    .padding(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Poster(group.posterId, viewModel, Modifier.width(64.dp))
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .padding(start = 14.dp),
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (next != null) {
-                                PrimaryPlayResumeButton(
-                                    hasStarted = show.hasStarted,
-                                    haveLocal = nextHaveLocal,
-                                    onClick = {
-                                        context.startActivity(
-                                            PlayerActivity.intent(
-                                                context,
-                                                next.episode.episodeId,
-                                            ),
-                                        )
-                                    },
-                                )
-                            } else {
-                                Spacer(Modifier.width(1.dp))
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = if (show.downloadEnabled) "Auto-sync" else "Sync off",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Switch(
-                                    checked = show.downloadEnabled,
-                                    onCheckedChange = {
-                                        viewModel.toggleShowDownload(show.show, it)
-                                    },
-                                )
-                            }
+                            Text(
+                                text = group.show,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            )
+                            Icon(
+                                imageVector = if (isExpanded) {
+                                    UiIcons.ExpandLess
+                                } else {
+                                    UiIcons.ExpandMore
+                                },
+                                contentDescription = if (isExpanded) {
+                                    "Collapse movies"
+                                } else {
+                                    "Expand movies"
+                                },
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(top = 4.dp),
+                        ) {
+                            Icon(
+                                imageVector = UiIcons.Movie,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
+                }
 
-                    // Unified expanded content inside the same card
-                    if (isShowExpanded) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (group.downloadEnabled) "Auto-sync" else "Sync off",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 8.dp),
+                    )
+                    Switch(
+                        checked = group.downloadEnabled,
+                        onCheckedChange = {
+                            viewModel.toggleShowDownload(group.show, it)
+                        },
+                    )
+                }
+            }
+
+            if (isExpanded) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MovieCollectionContent(
+                    watchedMovies = watchedMovies,
+                    unwatchedMovies = unwatchedMovies,
+                    isWatchedExpanded = isWatchedExpanded,
+                    onToggleWatched = onToggleWatched,
+                    viewModel = viewModel,
+                    onPlayMovie = onPlayMovie,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MovieCollectionContent(
+    watchedMovies: List<EpisodeRow>,
+    unwatchedMovies: List<EpisodeRow>,
+    isWatchedExpanded: Boolean,
+    onToggleWatched: () -> Unit,
+    viewModel: LibraryViewModel,
+    onPlayMovie: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier) {
+        if (watchedMovies.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onToggleWatched)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            show.seasons.forEachIndexed { seasonIdx, season ->
-                                val seasonKey = "${show.show}-${season.season}"
-                                val watchedEpisodes = season.episodes.filter { it.episode.watched }
-                                val unwatchedEpisodes =
-                                    season.episodes.filterNot { it.episode.watched }
-                                val isWatchedExpanded = seasonKey in expandedWatched
+                            Icon(
+                                imageVector = if (isWatchedExpanded) {
+                                    UiIcons.ExpandLess
+                                } else {
+                                    UiIcons.ExpandMore
+                                },
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Watched movies (${watchedMovies.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            text = if (isWatchedExpanded) "Hide" else "Show",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
 
-                                if (seasonIdx > 0) {
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                }
-
-                                SeasonSectionContent(
-                                    season = season,
-                                    watchedEpisodes = watchedEpisodes,
-                                    unwatchedEpisodes = unwatchedEpisodes,
-                                    isWatchedExpanded = isWatchedExpanded,
-                                    onToggleWatched = {
-                                        expandedWatched = if (isWatchedExpanded) {
-                                            expandedWatched - seasonKey
-                                        } else {
-                                            expandedWatched + seasonKey
-                                        }
-                                    },
-                                    viewModel = viewModel,
-                                    onPlayEpisode = { episodeId ->
-                                        context.startActivity(
-                                            PlayerActivity.intent(context, episodeId),
-                                        )
-                                    },
+                    if (isWatchedExpanded) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        watchedMovies.forEachIndexed { idx, row ->
+                            if (idx > 0) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.padding(horizontal = 14.dp),
                                 )
                             }
+                            MovieRowItem(
+                                row = row,
+                                viewModel = viewModel,
+                                onPlay = { onPlayMovie(row.episode.episodeId) },
+                            )
                         }
                     }
                 }
             }
+        }
+
+        unwatchedMovies.forEachIndexed { idx, row ->
+            if (idx > 0 || watchedMovies.isNotEmpty()) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+            MovieRowItem(
+                row = row,
+                viewModel = viewModel,
+                onPlay = { onPlayMovie(row.episode.episodeId) },
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+    }
+}
+
+@Composable
+private fun MovieRowItem(
+    row: EpisodeRow,
+    viewModel: LibraryViewModel,
+    onPlay: () -> Unit,
+) {
+    val episode = row.episode
+    val download = row.download
+    val haveLocal = download?.state == DownloadState.COMPLETE
+    var menuExpanded by remember { mutableStateOf(false) }
+    val status = episodeStatusVisual(row)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = haveLocal, onClick = onPlay)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Poster(episode.posterId, viewModel, Modifier.width(42.dp))
+            Column(
+                Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp),
+            ) {
+                Text(
+                    text = episode.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = if (episode.watched) {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 4.dp),
+                ) {
+                    Icon(
+                        imageVector = status.icon,
+                        contentDescription = status.contentDescription,
+                        tint = status.tint,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = status.detailText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            if (haveLocal) {
+                FilledTonalButton(
+                    onClick = onPlay,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp),
+                ) {
+                    Icon(
+                        imageVector = UiIcons.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (episode.positionMs > 0 && !episode.watched) "Resume" else "Play",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            } else if (episode.watched) {
+                Icon(
+                    imageVector = UiIcons.Check,
+                    contentDescription = "Watched",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 4.dp).size(18.dp),
+                )
+            }
+
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = UiIcons.MoreHoriz,
+                        contentDescription = "Movie options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    if (haveLocal) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (episode.positionMs > 0 && !episode.watched) "Resume"
+                                    else "Play",
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onPlay()
+                            },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text(if (episode.watched) "Mark unwatched" else "Mark watched") },
+                        onClick = {
+                            menuExpanded = false
+                            viewModel.toggleWatched(row)
+                        },
+                    )
+                    if (haveLocal) {
+                        DropdownMenuItem(
+                            text = { Text("Remove local copy") },
+                            onClick = {
+                                menuExpanded = false
+                                viewModel.deleteDownload(episode.episodeId)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        val duration = episode.durationMs ?: 0
+        if (duration > 0 && episode.positionMs > 0 && !episode.watched) {
+            LinearProgressIndicator(
+                progress = { (episode.positionMs.toFloat() / duration).coerceIn(0f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 54.dp, top = 8.dp),
+            )
+        }
+        if (download != null && download.state == DownloadState.RUNNING && download.totalBytes > 0) {
+            LinearProgressIndicator(
+                progress = {
+                    (download.bytesDownloaded.toFloat() / download.totalBytes).coerceIn(0f, 1f)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 54.dp, top = 8.dp),
+            )
         }
     }
 }
@@ -696,72 +1445,144 @@ private fun SeasonSectionContent(
 @Composable
 private fun ShowList(
     shows: List<ShowGroup>,
+    showSectionHeaders: Boolean,
     selected: String?,
     onSelect: (String) -> Unit,
     viewModel: LibraryViewModel,
     modifier: Modifier = Modifier,
 ) {
+    val seriesShows = shows.filterNot { it.isMovie }
+    val movieShows = shows.filter { it.isMovie }
+
     LazyColumn(
         modifier = modifier.background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(shows, key = { it.show }) { show ->
-            val isSelected = show.show == selected
-            Surface(
-                onClick = { onSelect(show.show) },
-                shape = RoundedCornerShape(14.dp),
-                color = if (isSelected) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                } else {
-                    MaterialTheme.colorScheme.surface
-                },
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant
-                    },
-                ),
-                modifier = Modifier.fillMaxWidth(),
+        if (showSectionHeaders && seriesShows.isNotEmpty()) {
+            item(key = "tablet-section-series") {
+                LibrarySectionHeader(
+                    title = "Series",
+                    icon = UiIcons.Tv,
+                    count = seriesShows.size,
+                )
+            }
+        }
+        items(seriesShows, key = { it.groupKey }) { show ->
+            ShowListItem(
+                show = show,
+                isSelected = show.groupKey == selected,
+                onClick = { onSelect(show.groupKey) },
+                viewModel = viewModel,
+            )
+        }
+
+        if (showSectionHeaders && movieShows.isNotEmpty()) {
+            item(key = "tablet-section-movies") {
+                LibrarySectionHeader(
+                    title = "Movies",
+                    icon = UiIcons.Movie,
+                    count = movieShows.size,
+                    modifier = Modifier.padding(top = if (seriesShows.isNotEmpty()) 6.dp else 0.dp),
+                )
+            }
+        }
+        items(movieShows, key = { it.groupKey }) { show ->
+            ShowListItem(
+                show = show,
+                isSelected = show.groupKey == selected,
+                onClick = { onSelect(show.groupKey) },
+                viewModel = viewModel,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShowListItem(
+    show: ShowGroup,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    viewModel: LibraryViewModel,
+) {
+    val subtitle = when {
+        show.isMovieCollection -> {
+            val count = show.movies.size
+            val word = if (count == 1) "movie" else "movies"
+            if (show.watchedCount > 0) "$count $word · ${show.watchedCount} watched" else "$count $word"
+        }
+        show.isMovie -> {
+            val movie = show.movies.firstOrNull()
+            val duration = formatDuration(movie?.episode?.durationMs)
+            when {
+                movie?.episode?.watched == true -> "Watched"
+                duration != null -> duration
+                else -> "Movie"
+            }
+        }
+        else -> "${show.watchedCount}/${show.episodeCount} watched"
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isSelected) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Poster(show.posterId, viewModel, Modifier.width(52.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 12.dp),
             ) {
+                Text(
+                    text = show.show,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Row(
-                    modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 4.dp),
                 ) {
-                    Poster(show.posterId, viewModel, Modifier.width(52.dp))
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 12.dp),
-                    ) {
-                        Text(
-                            text = show.show,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                    if (show.isMovie) {
+                        Icon(
+                            imageVector = UiIcons.Movie,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp),
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(top = 4.dp),
-                        ) {
-                            Text(
-                                text = "${show.watchedCount}/${show.episodeCount} watched",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            if (!show.downloadEnabled) {
-                                Icon(
-                                    imageVector = UiIcons.SyncDisabled,
-                                    contentDescription = "Auto-sync off",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            }
-                        }
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!show.downloadEnabled) {
+                        Icon(
+                            imageVector = UiIcons.SyncDisabled,
+                            contentDescription = "Auto-sync off",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
                     }
                 }
             }
@@ -776,7 +1597,19 @@ private fun ShowDetail(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var expandedWatched by remember(show.show) { mutableStateOf(emptySet<Int>()) }
+    if (show.isMovie) {
+        MovieDetail(
+            group = show,
+            viewModel = viewModel,
+            onPlayMovie = { episodeId ->
+                context.startActivity(PlayerActivity.intent(context, episodeId))
+            },
+            modifier = modifier,
+        )
+        return
+    }
+
+    var expandedWatched by remember(show.groupKey) { mutableStateOf(emptySet<Int>()) }
 
     LazyColumn(
         modifier = modifier.background(MaterialTheme.colorScheme.background),
@@ -784,7 +1617,7 @@ private fun ShowDetail(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // Unified hero card matching the phone series card philosophy
-        item(key = "detail-header-${show.show}") {
+        item(key = "detail-header-${show.groupKey}") {
             val next = show.nextUp
             val nextHaveLocal = next?.download?.state == DownloadState.COMPLETE
 
@@ -932,6 +1765,136 @@ private fun ShowDetail(
                     onPlayEpisode = { episodeId ->
                         context.startActivity(PlayerActivity.intent(context, episodeId))
                     },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MovieDetail(
+    group: ShowGroup,
+    viewModel: LibraryViewModel,
+    onPlayMovie: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val movies = group.movies
+    var isWatchedExpanded by remember(group.groupKey) { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = modifier.background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        if (!group.isMovieCollection) {
+            val movie = movies.firstOrNull()
+            if (movie != null) {
+                item(key = "movie-detail-single-${group.groupKey}") {
+                    StandaloneMovieCard(
+                        group = group,
+                        movie = movie,
+                        viewModel = viewModel,
+                        onPlay = { onPlayMovie(movie.episode.episodeId) },
+                    )
+                }
+            }
+            return@LazyColumn
+        }
+
+        // Franchise header card (no single "next episode" button — every movie below has
+        // its own direct Play / Resume button).
+        item(key = "movie-detail-header-${group.groupKey}") {
+            val movieWord = if (movies.size == 1) "movie" else "movies"
+            val subtitle = if (group.watchedCount > 0) {
+                "${movies.size} $movieWord · ${group.watchedCount} watched"
+            } else {
+                "${movies.size} $movieWord"
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Poster(group.posterId, viewModel, Modifier.width(84.dp))
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .padding(horizontal = 18.dp),
+                    ) {
+                        Text(
+                            text = group.show,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(top = 6.dp),
+                        ) {
+                            Icon(
+                                imageVector = UiIcons.Movie,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = if (group.downloadEnabled) "Auto-sync" else "Sync off",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Switch(
+                            checked = group.downloadEnabled,
+                            onCheckedChange = {
+                                viewModel.toggleShowDownload(group.show, it)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Movies card with direct Play / Resume on every movie
+        item(key = "movie-detail-list-${group.groupKey}") {
+            val watchedMovies = movies.filter { it.episode.watched }
+            val unwatchedMovies = movies.filterNot { it.episode.watched }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                MovieCollectionContent(
+                    watchedMovies = watchedMovies,
+                    unwatchedMovies = unwatchedMovies,
+                    isWatchedExpanded = isWatchedExpanded,
+                    onToggleWatched = { isWatchedExpanded = !isWatchedExpanded },
+                    viewModel = viewModel,
+                    onPlayMovie = onPlayMovie,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }

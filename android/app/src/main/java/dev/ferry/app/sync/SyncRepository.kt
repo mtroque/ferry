@@ -184,6 +184,7 @@ class SyncRepository(
         val updated = episodes.updateCatalogFields(
             episodeId = dto.id,
             show = dto.show,
+            mediaType = dto.mediaType,
             season = dto.season,
             episode = dto.episode,
             title = dto.title,
@@ -200,6 +201,7 @@ class SyncRepository(
                 EpisodeEntity(
                     episodeId = dto.id,
                     show = dto.show,
+                    mediaType = dto.mediaType,
                     season = dto.season,
                     episode = dto.episode,
                     title = dto.title,

@@ -34,9 +34,27 @@ internal fun seasonNameFromRelPath(relPath: String): String? {
 data class ShowGroup(
     val show: String,
     val seasons: List<SeasonGroup>,
+    /** "series" or "movie" — distinguishes episodic shows from movies and movie franchises. */
+    val mediaType: String = "series",
     /** Whether this show participates in the automatic download window. */
     val downloadEnabled: Boolean = true,
 ) {
+    val isMovie: Boolean get() = mediaType == "movie"
+
+    /** Flat list of movies in franchise order (used when [isMovie] is true). */
+    val movies: List<EpisodeRow> get() = seasons.flatMap { it.episodes }
+
+    /**
+     * True for a movie franchise/collection (e.g. "MCU" with 6 movies, or even 1 movie
+     * whose title differs from the franchise folder name). False for a standalone movie
+     * where the group holds just that one movie.
+     */
+    val isMovieCollection: Boolean
+        get() = isMovie && (movies.size > 1 || (movies.size == 1 && movies.first().episode.title != show))
+
+    /** Stable UI key distinguishing a series from a movie group even if they share a name. */
+    val groupKey: String get() = "$mediaType:$show"
+
     val episodeCount: Int get() = seasons.sumOf { it.episodes.size }
     val watchedCount: Int get() = seasons.sumOf { it.watchedCount }
 
@@ -109,6 +127,9 @@ data class LibraryUiState(
     val message: String? = null,
 ) {
     val enrolled: Boolean get() = settings?.configured == true
+    val seriesShows: List<ShowGroup> get() = shows.filterNot { it.isMovie }
+    val movieShows: List<ShowGroup> get() = shows.filter { it.isMovie }
+    val hasBothMediaTypes: Boolean get() = seriesShows.isNotEmpty() && movieShows.isNotEmpty()
 }
 
 class LibraryViewModel(app: Application) : AndroidViewModel(app) {
@@ -138,12 +159,15 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             ?: activeDownloads.firstOrNull()
         val activeUi = currentDl?.let { dl ->
             val ep = episodeById[dl.episodeId]
-            val label = if (ep != null) {
-                val seasonCode = ep.season.toString().padStart(2, '0')
-                val epCode = ep.episode.toString().padStart(2, '0')
-                "${ep.show} · S${seasonCode}E${epCode}"
-            } else {
-                "Episode"
+            val label = when {
+                ep == null -> "Episode"
+                ep.isMovie && ep.show != ep.title -> "${ep.show} · ${ep.title}"
+                ep.isMovie -> ep.title
+                else -> {
+                    val seasonCode = ep.season.toString().padStart(2, '0')
+                    val epCode = ep.episode.toString().padStart(2, '0')
+                    "${ep.show} · S${seasonCode}E${epCode}"
+                }
             }
             ActiveDownloadUi(
                 episodeLabel = label,
@@ -183,19 +207,26 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         excludedShows: Set<String>,
     ): List<ShowGroup> =
         episodes
-            .groupBy { it.show }
-            .toSortedMap()
-            .map { (show, forShow) ->
+            .groupBy { it.mediaType to it.show }
+            .entries
+            .sortedWith(compareBy({ it.key.second }, { it.key.first }))
+            .map { (key, forShow) ->
+                val (mediaType, show) = key
                 val enabled = show !in excludedShows
                 ShowGroup(
                     show = show,
+                    mediaType = mediaType,
                     downloadEnabled = enabled,
                     seasons = forShow
                         .groupBy { it.season }
                         .toSortedMap()
                         .map { (season, inSeason) ->
-                            val seasonTitle = inSeason.firstNotNullOfOrNull {
-                                seasonNameFromRelPath(it.relPath)
+                            val seasonTitle = if (mediaType == "movie") {
+                                null
+                            } else {
+                                inSeason.firstNotNullOfOrNull {
+                                    seasonNameFromRelPath(it.relPath)
+                                }
                             }
                             SeasonGroup(
                                 season = season,

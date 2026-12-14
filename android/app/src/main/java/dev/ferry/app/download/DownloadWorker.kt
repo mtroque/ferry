@@ -40,8 +40,25 @@ class DownloadCheckWorker(context: Context, params: WorkerParameters) :
         // Only wake the foreground service if the PC is actually reachable on the LAN.
         if (!container.agentApi.reachable()) return Result.success()
 
-        DownloadService.start(applicationContext)
-        return Result.success()
+        // Prefer the foreground service so transfers show a progress notification and
+        // survive longer than a WorkManager slice. On Android 12+, starting a foreground
+        // service from a background worker is blocked, so fall back to downloading directly
+        // inside WorkManager — every transfer uses HTTP Range resume, so even if Android
+        // pauses the worker mid-file, returning Result.retry() picks up where it left off.
+        if (DownloadService.start(applicationContext)) {
+            return Result.success()
+        }
+
+        container.downloads.fillWindow(
+            onProgress = { /* Background worker runs silently; UI observes Room downloads. */ },
+            shouldStop = { isStopped },
+        )
+        val after = container.downloads.refreshWindow()
+        return if (isStopped || after.plan.fetch.isNotEmpty()) {
+            Result.retry()
+        } else {
+            Result.success()
+        }
     }
 }
 
@@ -55,12 +72,12 @@ object DownloadScheduler {
 
     fun schedulePeriodic(
         context: Context,
-        policy: ExistingPeriodicWorkPolicy = ExistingPeriodicWorkPolicy.KEEP,
+        policy: ExistingPeriodicWorkPolicy = ExistingPeriodicWorkPolicy.UPDATE,
     ) {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
             PERIODIC,
             policy,
-            PeriodicWorkRequestBuilder<DownloadCheckWorker>(6, TimeUnit.HOURS)
+            PeriodicWorkRequestBuilder<DownloadCheckWorker>(1, TimeUnit.HOURS)
                 .setConstraints(constraints())
                 .build(),
         )
