@@ -7,4 +7,5 @@ export * from "./sync.js";
 export * from "./naming.js";
 export * from "./inventory.js";
 export * from "./plan.js";
+export * from "./movie-plan.js";
 export * from "./vectors.js";

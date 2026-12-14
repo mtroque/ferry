@@ -557,6 +557,17 @@ button on every movie rather than a single next-episode button, and playback nev
 auto-advances into the next movie at credits end. `ferry-agent cleanup` operates on
 series seasons only so franchise folders are never deleted or flagged as stray files.
 
+**Movie filing (`ferry-agent maintain --movie`) uses a separate plan schema and validator.**
+Rather than loosening the episodic series plan validator (`validatePlan`) to tolerate
+seasonless movies, movie maintenance has its own schema (`MOVIE_PLAN_JSON_SCHEMA`) and
+deterministic validator (`validateMoviePlan`) in `@ferry/shared`, with the same safety
+boundary (`claude -p --tools Read` -> validate -> hash-verified move -> undo manifest).
+Matching external subtitles (`.srt`, `.ass`, etc.) move alongside the movie with optional
+sanitized tags, and a leftover torrent folder in `downloadsRoot` is removed only after
+every video inside it was either filed or explicitly skipped as `sample` or
+`duplicate_unselected`. Single-file torrents at `downloadsRoot` and folders containing
+unfiled/corrupt/out-of-scope videos are left untouched.
+
 **Background downloads survive Android 12+ foreground-service restrictions.**
 `DownloadService` holds a partial `WakeLock` and Wi-Fi lock while transferring so
 screen-off LAN downloads do not stall. When `DownloadCheckWorker` wakes in the

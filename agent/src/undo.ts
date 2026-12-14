@@ -5,7 +5,8 @@
  * original path is occupied now, the move is skipped and reported, because whatever is
  * sitting there was put there by something undo does not know about.
  */
-import { readFile, rm, rmdir } from "node:fs/promises";
+import { mkdir, readFile, rm, rmdir } from "node:fs/promises";
+import { dirname } from "node:path";
 import { episodeIdOfFile } from "@ferry/shared";
 import type { AgentConfig } from "./config.js";
 import { exists } from "./fs-utils.js";
@@ -73,6 +74,8 @@ export async function undoRun(config: AgentConfig, log: Logger, runId: string): 
       continue;
     }
     try {
+      // Recreate the original parent directory if a movie run cleaned up its torrent folder.
+      await mkdir(dirname(move.from), { recursive: true });
       // Reuse moveNeverOverwrite so undoing across filesystems (e.g. library and
       // downloads on separate mounts) falls back to a hash-verified copy + unlink.
       const id = await episodeIdOfFile(move.to);

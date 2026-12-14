@@ -21,6 +21,7 @@ import { loadAgentConfig, type AgentConfig } from "./config.js";
 import { cleanup } from "./cleanup.js";
 import { Logger } from "./log.js";
 import { maintain, pruneRuns } from "./maintain/index.js";
+import { maintainMovies } from "./maintain/movies.js";
 import { loadIndex } from "./library.js";
 import { RUN_ID_PATTERN, formatRunId, statePaths } from "./paths.js";
 import { daemon } from "./daemon.js";
@@ -36,6 +37,8 @@ const USAGE = `ferry-agent ${AGENT_VERSION}
   ferry-agent daemon [--rescan-minutes <n>]
   ferry-agent maintain --show <name> [--downloads <dir>] [--rules <text>]
                        [--mode local|tmdb] [--no-register]
+  ferry-agent maintain --movie [--franchise <name>] [--downloads <dir>]
+                       [--rules <text>] [--keep-leftovers] [--no-register]
   ferry-agent cleanup [--show <name>] [--dry-run]
   ferry-agent onepace next [--dry-run] [--arc <name>] [--no-maintain]
                            [--background] [--category <name>]
@@ -68,6 +71,8 @@ const BOOLEAN_FLAGS = new Set([
   "background",
   "offline",
   "prune",
+  "movie",
+  "keep-leftovers",
 ]);
 
 export function parseArgs(argv: string[]): Args {
@@ -147,9 +152,49 @@ async function main(argv: string[]): Promise<number> {
     }
 
     case "maintain": {
+      const isMovie = args.flags.has("movie");
       const show = str(args.flags, "show");
+      if (isMovie && show) {
+        console.error("maintain accepts either --show <name> or --movie, not both");
+        return 1;
+      }
+      if (isMovie) {
+        const result = await maintainMovies({
+          config,
+          log,
+          ...(str(args.flags, "downloads") ? { downloadsDir: str(args.flags, "downloads")! } : {}),
+          ...(str(args.flags, "franchise") ? { franchise: str(args.flags, "franchise")! } : {}),
+          ...(str(args.flags, "rules") ? { rules: str(args.flags, "rules")! } : {}),
+          cleanLeftovers: !args.flags.has("keep-leftovers"),
+          register: !args.flags.has("no-register"),
+        });
+
+        if (result.status === "aborted") {
+          console.error(
+            `\nmaintain --movie aborted: the plan broke ${result.violations.length} rule(s). ` +
+              `Nothing on disk was changed.\n  log: ${result.run.log}\n  plan: ${result.run.plan}`,
+          );
+          return 2;
+        }
+        if (result.status === "nothing-to-do") {
+          console.log("nothing to do: no video files in the downloads folder");
+          return 0;
+        }
+        const subCount = result.result.filed.reduce((n, f) => n + f.subtitles.length, 0);
+        const subNote = subCount > 0 ? `, ${subCount} subtitle(s)` : "";
+        const cleanNote =
+          result.result.cleanedDirs.length > 0
+            ? `, ${result.result.cleanedDirs.length} leftover folder(s) cleaned`
+            : "";
+        console.log(
+          `\nmaintain ${result.runId} completed: ${result.result.filed.length} movie(s) filed${subNote}${cleanNote}.\n` +
+            `  log:  ${result.run.log}\n  undo: ferry-agent undo ${result.runId}`,
+        );
+        return 0;
+      }
+
       if (!show) {
-        console.error("maintain needs --show <name>");
+        console.error("maintain needs --show <name> or --movie");
         return 1;
       }
       const mode = str(args.flags, "mode");

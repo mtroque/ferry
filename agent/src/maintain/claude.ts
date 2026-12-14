@@ -139,7 +139,9 @@ export function extractPlan(stdout: string): { value: unknown; via: string } {
     }
     if (result && typeof result === "object") return { value: result, via: "envelope.result (object)" };
     // A plan-shaped envelope: the CLI returned the structured object at the top level.
-    if ("episodes" in envelope && "skipped" in envelope) return { value: envelope, via: "envelope (plan at top level)" };
+    if (("episodes" in envelope || "movies" in envelope) && "skipped" in envelope) {
+      return { value: envelope, via: "envelope (plan at top level)" };
+    }
   }
 
   throw new Error("claude's JSON envelope contained no plan");
