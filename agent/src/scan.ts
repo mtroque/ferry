@@ -12,7 +12,7 @@
  */
 import { mkdir } from "node:fs/promises";
 import type { ArtworkRefs, CatalogEpisodeInput } from "@ferry/shared";
-import { seasonKey, syncArtwork, type ArtworkSyncResult } from "./artwork-sync.js";
+import { artworkKey, syncArtwork, type ArtworkSyncResult } from "./artwork-sync.js";
 import type { AgentConfig } from "./config.js";
 import { buildIndex, saveIndex, type LibraryEntry, type LibraryIndex } from "./library.js";
 import type { Logger } from "./log.js";
@@ -35,6 +35,7 @@ export function toCatalogInput(entry: LibraryEntry, artwork: ArtworkRefs = {}): 
   return {
     id: entry.episodeId,
     show: entry.show,
+    mediaType: entry.mediaType ?? "series",
     season: entry.season,
     episode: entry.episode,
     title: entry.title,
@@ -64,6 +65,7 @@ export async function scan(
 
   log.section("scan");
   for (const root of config.libraryRoots) log.info(`library root: ${root}`);
+  for (const root of config.movieRoots ?? []) log.info(`movie root: ${root}`);
 
   const { index, skipped } = await buildIndex(config, {
     probe: options.probe ?? true,
@@ -99,7 +101,7 @@ export async function scan(
   let registered: ScanResult["registered"] = null;
   if (client) {
     registered = await client.registerEpisodes(
-      index.entries.map((entry) => toCatalogInput(entry, artwork.refs.get(seasonKey(entry)) ?? {})),
+      index.entries.map((entry) => toCatalogInput(entry, artwork.refs.get(artworkKey(entry)) ?? {})),
     );
     log.info(
       `registered with server: ${registered.upserted} upserted, ${registered.unchanged} unchanged`,

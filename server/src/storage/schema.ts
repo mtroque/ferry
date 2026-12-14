@@ -116,6 +116,13 @@ export const MIGRATIONS: Migration[] = [
        )`,
     ],
   },
+  {
+    // Distinguish episodic series from movies / movie franchises.
+    name: "0005_media_type",
+    statements: [
+      `ALTER TABLE episodes ADD COLUMN media_type TEXT NOT NULL DEFAULT 'series'`,
+    ],
+  },
 ];
 
 export const MIGRATIONS_TABLE = `CREATE TABLE IF NOT EXISTS _migrations (

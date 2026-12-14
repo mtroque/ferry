@@ -20,9 +20,13 @@ export interface ArtworkRefs {
   still?: string;
 }
 
+export type MediaType = "series" | "movie";
+
 export interface CatalogEpisode {
   id: string;
   show: string;
+  /** Distinguishes episodic series from standalone movies or movie franchises. */
+  mediaType: MediaType;
   season: number;
   episode: number;
   title: string;
@@ -40,8 +44,9 @@ export interface CatalogEpisode {
 /** What the agent sends to POST /catalog/episodes. */
 export type CatalogEpisodeInput = Omit<
   CatalogEpisode,
-  "removedAt" | "updatedAt" | "availableOnPc"
+  "removedAt" | "updatedAt" | "availableOnPc" | "mediaType"
 > & {
+  mediaType?: MediaType;
   availableOnPc?: boolean;
 };
 

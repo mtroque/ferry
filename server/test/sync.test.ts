@@ -328,6 +328,34 @@ describe("catalog", () => {
     expect(res.status).toBe(400);
     expect(res.body.detail).toContain("artwork.poster");
   });
+
+  test("defaults mediaType to series and round-trips movies", async () => {
+    await register([
+      episode(1),
+      episode(2, { show: "MCU", mediaType: "movie", season: 0, episode: 1, title: "Iron Man (2008)" }),
+    ]);
+
+    const synced = await h.call("/sync", {
+      body: { deviceId: "ferry-phone", cursor: "0", events: [] },
+    });
+    expect(synced.status).toBe(200);
+    const changes = synced.body.changes as Array<{
+      kind: string;
+      episodeId: string;
+      episode?: { mediaType: string };
+    }>;
+    const byId = new Map(
+      changes.filter((c) => c.kind === "catalog" && c.episode).map((c) => [c.episodeId, c.episode!]),
+    );
+    expect(byId.get(id(1))?.mediaType).toBe("series");
+    expect(byId.get(id(2))?.mediaType).toBe("movie");
+  });
+
+  test("rejects an invalid mediaType", async () => {
+    const res = await register([episode(1, { mediaType: "podcast" as never })]);
+    expect(res.status).toBe(400);
+    expect(res.body.detail).toContain("mediaType");
+  });
 });
 
 describe("POST /sync: playback preferences", () => {

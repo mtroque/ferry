@@ -7,7 +7,8 @@
     "It is printed exactly once; only its hash is stored server-side."
   ],
 
-  "libraryRoots": ["/srv/media"],
+  "libraryRoots": ["/srv/media/anime", "/srv/media/tv-shows"],
+  "movieRoots": ["/srv/media/movies"],
   "downloadsRoot": "/srv/downloads",
 
   "_stateDir": "Defaults to ~/.local/share/ferry or %LOCALAPPDATA%\\ferry. Must NOT be inside a library root.",

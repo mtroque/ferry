@@ -5,7 +5,7 @@
  * The index is a cache, never an authority. Identity always comes from file content.
  */
 import { readFile, readdir, stat } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import {
   SEASON_DIR_PATTERN,
   episodeIdOfFile,
@@ -13,6 +13,7 @@ import {
   parseSeasonDirName,
   type ArtworkRefs,
   type MaintenanceMode,
+  type MediaType,
 } from "@ferry/shared";
 import { VIDEO_EXTENSIONS, type AgentConfig } from "./config.js";
 import { probeVideo } from "./ffprobe.js";
@@ -32,6 +33,8 @@ export interface LibraryEntry {
   relPath: string;
   libraryRoot: string;
   show: string;
+  /** Distinguishes episodic series from standalone movies or movie franchises. */
+  mediaType?: MediaType;
   season: number;
   episode: number;
   title: string;
@@ -121,6 +124,87 @@ export function parseLibraryPath(libraryRoot: string, file: string): ParsedLibra
     seasonDir,
     episode: tag ? Number(tag[2]) : null,
   };
+}
+
+export interface ParsedMoviePath {
+  /** Franchise/collection name (e.g. "MCU") or the movie's own title when standalone. */
+  show: string;
+  /** Human-readable movie title derived from the movie folder or filename. */
+  title: string;
+  /** Explicit leading sort number if present (e.g. `01 - Iron Man (2008).mkv` -> 1). */
+  orderHint: number | null;
+  /** Release year if present in the title/filename (e.g. `(2008)` -> 2008). */
+  yearHint: number | null;
+}
+
+const LEADING_ORDER_PATTERN = /^(\d{1,3})\s*(?:[-.)]\s+|\s+-\s+)(.+)$/;
+const YEAR_HINT_PATTERN = /(?:^|[\s.(])((?:19|20)\d{2})(?:[\s.)]|$)/;
+
+function cleanMovieLabel(raw: string): { title: string; orderHint: number | null; yearHint: number | null } {
+  const trimmed = raw.trim();
+  const orderMatch = LEADING_ORDER_PATTERN.exec(trimmed);
+  const orderHint = orderMatch ? Number(orderMatch[1]) : null;
+  const title = (orderMatch ? orderMatch[2]! : trimmed).trim() || trimmed;
+  const yearMatch = YEAR_HINT_PATTERN.exec(title);
+  const yearHint = yearMatch ? Number(yearMatch[1]) : null;
+  return { title, orderHint, yearHint };
+}
+
+/**
+ * Parse a video path inside a movie library root.
+ *
+ * Supported layouts:
+ * - `<Movie>.mkv` -> standalone movie (`show === title`)
+ * - `<Movie>/<Movie>.mkv` -> standalone movie (`show === title`)
+ * - `<Franchise>/<Movie>.mkv` -> movie in a franchise (`show = Franchise`)
+ * - `<Franchise>/<Movie>/<file>.mkv` -> movie in a franchise (`show = Franchise`, `title = Movie`)
+ */
+export function parseMoviePath(movieRoot: string, file: string): ParsedMoviePath | null {
+  const rel = toPosix(relative(resolve(movieRoot), resolve(file)));
+  if (rel.startsWith("..") || rel.length === 0) return null;
+  const parts = rel.split("/").filter((p) => p.length > 0);
+  if (parts.length === 0) return null;
+
+  const fileStem = parts[parts.length - 1]!.replace(/\.[^./]+$/, "");
+  if (parts.length === 1) {
+    const cleaned = cleanMovieLabel(fileStem);
+    return {
+      show: cleaned.title,
+      title: cleaned.title,
+      orderHint: cleaned.orderHint,
+      yearHint: cleaned.yearHint,
+    };
+  }
+
+  if (parts.length === 2) {
+    const dirName = parts[0]!;
+    const cleaned = cleanMovieLabel(fileStem);
+    return {
+      show: dirName,
+      title: cleaned.title,
+      orderHint: cleaned.orderHint,
+      yearHint: cleaned.yearHint,
+    };
+  }
+
+  // `<Franchise>/<Movie Folder>/<file>.mkv` (or deeper): the top-level directory is
+  // the franchise, and the second directory names the individual movie.
+  const franchise = parts[0]!;
+  const movieFolder = parts[1]!;
+  const cleaned = cleanMovieLabel(movieFolder);
+  return {
+    show: franchise,
+    title: cleaned.title,
+    orderHint: cleaned.orderHint,
+    yearHint: cleaned.yearHint,
+  };
+}
+
+/** True when a configured root should be scanned as a movie library. */
+export function isMovieRootPath(root: string, explicitMovieRoots: readonly string[] = []): boolean {
+  const resolved = resolve(root);
+  if (explicitMovieRoots.some((m) => resolve(m) === resolved)) return true;
+  return basename(resolved).toLowerCase() === "movies";
 }
 
 /** Title from an episode NFO sidecar, if it has one. */
@@ -281,6 +365,45 @@ async function artworkFor(libraryRoot: string, show: string): Promise<ArtworkRef
   }
 }
 
+/**
+ * Per-movie poster with franchise fallback.
+ *
+ * Checks, in order of specificity:
+ * 1. `<videoStem>-poster.jpg` or `<videoStem>.jpg` alongside the movie file
+ * 2. `<videoDir>/poster.jpg` (when the movie sits in its own folder)
+ * 3. `<show>/poster.jpg` (franchise-level fallback poster)
+ */
+async function movieArtworkFor(movieRoot: string, file: string, show: string): Promise<ArtworkRefs> {
+  const resolvedRoot = resolve(movieRoot);
+  const resolvedFile = resolve(file);
+  const videoDir = dirname(resolvedFile);
+  const stemPath = resolvedFile.replace(/\.[^./\\]+$/, "");
+
+  const candidates: string[] = [
+    `${stemPath}-poster.jpg`,
+    `${stemPath}.jpg`,
+  ];
+  if (videoDir !== resolvedRoot) {
+    candidates.push(join(videoDir, "poster.jpg"));
+  }
+  candidates.push(join(resolvedRoot, show, "poster.jpg"));
+
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    const abs = resolve(candidate);
+    if (seen.has(abs)) continue;
+    seen.add(abs);
+    try {
+      await stat(abs);
+      const rel = toPosix(relative(resolvedRoot, abs));
+      if (!rel.startsWith("..")) return { poster: rel };
+    } catch {
+      // Try the next fallback.
+    }
+  }
+  return {};
+}
+
 export interface BuildIndexOptions {
   probe?: boolean;
   onFile?: (path: string, index: number, total: number) => void;
@@ -294,8 +417,92 @@ export async function buildIndex(
   const entries: LibraryEntry[] = [];
   const skipped: { path: string; reason: string }[] = [];
 
+  const explicitMovies = config.movieRoots ?? [];
+  const seenRoots = new Set<string>();
+  const roots: { path: string; kind: MediaType }[] = [];
   for (const root of config.libraryRoots) {
+    const key = resolve(root);
+    if (seenRoots.has(key)) continue;
+    seenRoots.add(key);
+    roots.push({
+      path: root,
+      kind: isMovieRootPath(root, explicitMovies) ? "movie" : "series",
+    });
+  }
+  for (const root of explicitMovies) {
+    const key = resolve(root);
+    if (seenRoots.has(key)) continue;
+    seenRoots.add(key);
+    roots.push({ path: root, kind: "movie" });
+  }
+
+  for (const { path: root, kind } of roots) {
     const videos = await walkVideos(root);
+    if (kind === "movie") {
+      interface PendingMovie {
+        entry: LibraryEntry;
+        orderHint: number | null;
+        yearHint: number | null;
+      }
+      const byShow = new Map<string, PendingMovie[]>();
+      for (const [i, path] of videos.entries()) {
+        options.onFile?.(path, i, videos.length);
+        const parsed = parseMoviePath(root, path);
+        if (!parsed) {
+          skipped.push({ path, reason: "could not parse movie path" });
+          continue;
+        }
+        let measured;
+        try {
+          measured = await cache.measure(path, { ffprobePath: config.ffprobePath, probe: options.probe ?? true });
+        } catch (e) {
+          skipped.push({ path, reason: `could not read: ${(e as Error).message}` });
+          continue;
+        }
+        const info = await stat(path);
+        const nfoTitle = await readNfoTitle(path);
+        const entry: LibraryEntry = {
+          episodeId: measured.episodeId,
+          path: toPosix(path),
+          relPath: toPosix(relative(resolve(root), resolve(path))),
+          libraryRoot: toPosix(resolve(root)),
+          show: parsed.show,
+          mediaType: "movie",
+          season: 0,
+          episode: 1,
+          title: nfoTitle ?? parsed.title,
+          sizeBytes: info.size,
+          durationMs: measured.durationMs,
+          artwork: await movieArtworkFor(root, path, parsed.show),
+        };
+        const group = byShow.get(parsed.show) ?? [];
+        group.push({ entry, orderHint: parsed.orderHint, yearHint: parsed.yearHint });
+        byShow.set(parsed.show, group);
+      }
+
+      // Assign deterministic 1..N ordering within each franchise: explicit leading numbers
+      // first, then release year, then title.
+      for (const group of byShow.values()) {
+        group.sort((a, b) => {
+          const orderA = a.orderHint ?? Number.POSITIVE_INFINITY;
+          const orderB = b.orderHint ?? Number.POSITIVE_INFINITY;
+          if (orderA !== orderB) return orderA - orderB;
+          const yearA = a.yearHint ?? Number.POSITIVE_INFINITY;
+          const yearB = b.yearHint ?? Number.POSITIVE_INFINITY;
+          if (yearA !== yearB) return yearA - yearB;
+          return (
+            a.entry.title.localeCompare(b.entry.title) ||
+            a.entry.relPath.localeCompare(b.entry.relPath)
+          );
+        });
+        group.forEach((item, idx) => {
+          item.entry.episode = idx + 1;
+          entries.push(item.entry);
+        });
+      }
+      continue;
+    }
+
     for (const [i, path] of videos.entries()) {
       options.onFile?.(path, i, videos.length);
       const parsed = parseLibraryPath(root, path);
@@ -322,6 +529,7 @@ export async function buildIndex(
         relPath: toPosix(relative(resolve(root), resolve(path))),
         libraryRoot: toPosix(resolve(root)),
         show: parsed.show,
+        mediaType: "series",
         season: parsed.season,
         episode: parsed.episode,
         title: nfoTitle ?? titleFromFilename(path),

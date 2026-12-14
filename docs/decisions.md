@@ -543,6 +543,27 @@ image caching, and content addressing removes all three. What is left is a file 
 fetch on miss, and one mutex so twenty rows sharing a poster issue one request — less
 code than configuring a library would have been.
 
+**Movies share the catalog table with an explicit `mediaType` (`"series" | "movie"`).**
+Adding a separate movies table and sync feed would duplicate progress merge rules,
+change-feed paging, artwork hashing, and the download window for zero behavioural gain.
+Instead, `media_type` defaults to `'series'` for backwards compatibility, movie roots
+(configured via `movieRoots` or a `movies`-named `libraryRoots` entry) index standalone
+movies (`show === title`) and franchise collections (`<Franchise>/<Movie>.mkv` or
+`<Franchise>/<Movie>/<file>.mkv`, ordered by optional leading `NN - ` prefix then
+release year) with per-movie posters falling back to `<Franchise>/poster.jpg`. On
+Android, series and movies are separated visually (with `All / Series / Movies` filter
+chips and section headers), movie franchises open expanded with a direct Play/Resume
+button on every movie rather than a single next-episode button, and playback never
+auto-advances into the next movie at credits end. `ferry-agent cleanup` operates on
+series seasons only so franchise folders are never deleted or flagged as stray files.
+
+**Background downloads survive Android 12+ foreground-service restrictions.**
+`DownloadService` holds a partial `WakeLock` and Wi-Fi lock while transferring so
+screen-off LAN downloads do not stall. When `DownloadCheckWorker` wakes in the
+background (hourly) and Android 12+ blocks `startForegroundService`, the worker falls
+back to running `DownloadRepository.fillWindow` directly inside WorkManager and returns
+`Result.retry()` if interrupted, relying on HTTP Range resume to pick up cleanly.
+
 ## Release builds
 
 **The release keystore lives outside the repo, at `~/.config/ferry/ferry-release.jks`.**

@@ -179,9 +179,22 @@ export interface ArtworkSyncResult {
   skipped: number;
 }
 
-/** The key a catalog entry's artwork is looked up by. */
+/** The key a series season's artwork is looked up by. */
 export function seasonKey(entry: Pick<LibraryEntry, "libraryRoot" | "show" | "season">): string {
   return `${entry.libraryRoot} ${entry.show} ${entry.season}`;
+}
+
+/**
+ * The key an entry's artwork is looked up by.
+ *
+ * Series episodes share artwork per season; movies can each have their own poster
+ * even within the same franchise, so movies are keyed per episodeId while identical
+ * source poster files are still derived and uploaded only once.
+ */
+export function artworkKey(
+  entry: Pick<LibraryEntry, "libraryRoot" | "show" | "season" | "episodeId" | "mediaType">,
+): string {
+  return entry.mediaType === "movie" ? `movie:${entry.episodeId}` : seasonKey(entry);
 }
 
 /**
@@ -207,15 +220,17 @@ export async function syncArtwork(
   const cache = await loadCache(config.stateDir);
   const dir = artworkDir(config.stateDir);
 
-  // One season's artwork is shared by all its episodes, so the work is per season.
-  const seasons = new Map<string, LibraryEntry>();
+  // Series share artwork per season; movies are keyed individually so each movie in a
+  // franchise can carry its own poster (falling back to the franchise poster).
+  const units = new Map<string, LibraryEntry>();
   for (const entry of entries) {
-    if (!seasons.has(seasonKey(entry))) seasons.set(seasonKey(entry), entry);
+    const key = artworkKey(entry);
+    if (!units.has(key)) units.set(key, entry);
   }
 
   const prepared = new Map<string, PreparedArtwork>();
 
-  for (const [key, entry] of seasons) {
+  for (const [key, entry] of units) {
     const refs: ArtworkRefs = {};
     for (const kind of ["poster"] as const) {
       // A library entry's `artwork` still holds library-relative *paths*; this module

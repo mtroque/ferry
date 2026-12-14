@@ -296,12 +296,14 @@ export class FerryStore {
       let unchanged = 0;
 
       for (const input of inputs) {
+        const mediaType = input.mediaType ?? "series";
         const availableOnPc = input.availableOnPc ?? true;
         const artwork = JSON.stringify(input.artwork ?? {});
         const prior = existing.get(input.id);
         const same =
           prior !== undefined &&
           prior.show === input.show &&
+          prior.mediaType === mediaType &&
           prior.season === input.season &&
           prior.episode === input.episode &&
           prior.title === input.title &&
@@ -318,11 +320,12 @@ export class FerryStore {
 
         await tx.execute(
           `INSERT INTO episodes
-             (id, show, season, episode, title, size_bytes, duration_ms, rel_path,
+             (id, show, media_type, season, episode, title, size_bytes, duration_ms, rel_path,
               artwork, available_on_pc, removed_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
            ON CONFLICT(id) DO UPDATE SET
-             show = excluded.show, season = excluded.season, episode = excluded.episode,
+             show = excluded.show, media_type = excluded.media_type,
+             season = excluded.season, episode = excluded.episode,
              title = excluded.title, size_bytes = excluded.size_bytes,
              duration_ms = excluded.duration_ms, rel_path = excluded.rel_path,
              artwork = excluded.artwork, available_on_pc = excluded.available_on_pc,
@@ -330,6 +333,7 @@ export class FerryStore {
           [
             input.id,
             input.show,
+            mediaType,
             input.season,
             input.episode,
             input.title,
@@ -347,6 +351,7 @@ export class FerryStore {
         existing.set(input.id, {
           id: input.id,
           show: input.show,
+          mediaType,
           season: input.season,
           episode: input.episode,
           title: input.title,

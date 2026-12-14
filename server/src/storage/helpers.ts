@@ -10,6 +10,7 @@ import type {
   Device,
   DeviceRole,
   EpisodeState,
+  MediaType,
   PlaybackPreferences,
 } from "../shared.js";
 import {
@@ -94,9 +95,12 @@ function parseArtwork(raw: DbValue | undefined): ArtworkRefs {
 }
 
 export function toEpisode(row: DbRow): CatalogEpisode {
+  const rawType = row.media_type !== undefined && row.media_type !== null ? asText(row.media_type) : "series";
+  const mediaType: MediaType = rawType === "movie" ? "movie" : "series";
   return {
     id: asText(row.id),
     show: asText(row.show),
+    mediaType,
     season: asInt(row.season),
     episode: asInt(row.episode),
     title: asText(row.title),

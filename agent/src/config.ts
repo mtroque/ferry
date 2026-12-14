@@ -12,8 +12,14 @@ import { defaultStateDir } from "./paths.js";
 import type { QBittorrentConfig } from "./qbittorrent.js";
 
 export interface AgentConfig {
-  /** Library roots. The first is the default target for new shows. */
+  /** Library roots for episodic series (`<Show>/Season NN/...`). The first is the default target for new shows. */
   libraryRoots: string[];
+  /**
+   * Optional library roots for movies (`<Movie>.mkv`, `<Movie>/<Movie>.mkv`,
+   * `<Franchise>/<Movie>.mkv`, or `<Franchise>/<Movie>/<Movie>.mkv`).
+   * A root in `libraryRoots` whose folder name is `movies` is also scanned as movies.
+   */
+  movieRoots?: string[];
   /** Where finished torrents land. The only place `maintain` may take files from. */
   downloadsRoot: string;
   /** Logs, run manifests, scratch frames, caches. Never inside a library root. */
@@ -91,11 +97,17 @@ export function parseAgentConfig(raw: unknown, source: string): AgentConfig {
     return expandHome(r);
   });
 
+  const rawMovieRoots = Array.isArray(o.movieRoots) ? o.movieRoots : [];
+  const movieRoots = rawMovieRoots.map((r, i) => {
+    if (typeof r !== "string" || r.length === 0) throw new Error(`${source}: movieRoots[${i}] must be a path`);
+    return expandHome(r);
+  });
+
   const downloadsRoot = expandHome(requireString(o, "downloadsRoot", source));
   const stateDir = expandHome(typeof o.stateDir === "string" && o.stateDir.length > 0 ? o.stateDir : defaultStateDir());
 
   // The whole log/undo/scratch design depends on this never being inside the library.
-  for (const root of libraryRoots) {
+  for (const root of [...libraryRoots, ...movieRoots]) {
     const a = resolve(stateDir);
     const b = resolve(root);
     if (a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)) {
@@ -133,6 +145,7 @@ export function parseAgentConfig(raw: unknown, source: string): AgentConfig {
 
   return {
     libraryRoots,
+    movieRoots,
     downloadsRoot,
     stateDir,
     server: {

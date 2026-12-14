@@ -118,6 +118,9 @@ export function parseCatalogEpisode(raw: unknown): Parsed<CatalogEpisodeInput> {
     }
   }
 
+  if (o.mediaType !== undefined && o.mediaType !== "series" && o.mediaType !== "movie") {
+    return { ok: false, detail: 'mediaType must be "series" or "movie"' };
+  }
   if (o.availableOnPc !== undefined && typeof o.availableOnPc !== "boolean") {
     return { ok: false, detail: "availableOnPc must be a boolean" };
   }
@@ -127,6 +130,7 @@ export function parseCatalogEpisode(raw: unknown): Parsed<CatalogEpisodeInput> {
     value: {
       id: o.id,
       show: o.show,
+      ...(o.mediaType !== undefined ? { mediaType: o.mediaType } : {}),
       season: o.season as number,
       episode: o.episode as number,
       title: o.title,

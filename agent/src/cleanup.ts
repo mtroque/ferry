@@ -149,7 +149,10 @@ export async function cleanup(options: CleanupOptions): Promise<CleanupReport> {
 
   const { index } = await buildIndex(config, { probe: false });
   await saveIndex(config.stateDir, index);
-  const entries = options.show ? index.entries.filter((e) => e.show === options.show) : index.entries;
+  // Cleanup operates on episodic series seasons only — movies are kept on disk so a
+  // franchise folder is never deleted or flagged as stray videos.
+  const seriesEntries = index.entries.filter((e) => e.mediaType !== "movie");
+  const entries = options.show ? seriesEntries.filter((e) => e.show === options.show) : seriesEntries;
   const groups = groupSeasons(entries);
   log.info(`${groups.length} season folder(s) on disk`);
 
