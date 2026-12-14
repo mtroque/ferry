@@ -2035,13 +2035,16 @@ private fun episodeStatusVisual(row: EpisodeRow): EpisodeStatusVisual {
             tint = MaterialTheme.colorScheme.primary,
             detailText = metaText,
         )
-        download?.state == DownloadState.RUNNING -> EpisodeStatusVisual(
-            icon = UiIcons.Downloading,
-            contentDescription = "Downloading",
-            tint = MaterialTheme.colorScheme.primary,
-            detailText = "${download.bytesDownloaded / (1024 * 1024)} / " +
-                "${(download.totalBytes / (1024 * 1024)).coerceAtLeast(1)} MB",
-        )
+        download?.state == DownloadState.RUNNING -> {
+            val effectiveTotal = maxOf(download.totalBytes, row.episode.sizeBytes)
+            EpisodeStatusVisual(
+                icon = UiIcons.Downloading,
+                contentDescription = "Downloading",
+                tint = MaterialTheme.colorScheme.primary,
+                detailText = "${download.bytesDownloaded / (1024 * 1024)} / " +
+                    "${(effectiveTotal / (1024 * 1024)).coerceAtLeast(1)} MB",
+            )
+        }
         download?.state == DownloadState.FAILED -> EpisodeStatusVisual(
             icon = UiIcons.ErrorOutline,
             contentDescription = "Download failed",

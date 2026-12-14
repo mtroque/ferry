@@ -55,6 +55,7 @@ class DownloadService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         createChannel(this)
     }
 
@@ -63,7 +64,20 @@ class DownloadService : Service() {
             stopping = true
             rerunRequested = false
             yieldForPriority = false
+            work?.cancel()
+            clearForegroundNotification()
             stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (intent?.action == ACTION_REEVALUATE) {
+            if (work?.isActive == true) {
+                rerunRequested = true
+                yieldForPriority = true
+            } else {
+                clearForegroundNotification()
+                stopSelf()
+            }
             return START_NOT_STICKY
         }
 
@@ -101,10 +115,10 @@ class DownloadService : Service() {
                     ?.createWifiLock(mode, "ferry:DownloadService")
                     ?.apply { acquire() }
             }.getOrNull()
+            var keepShortfallNotification = false
             try {
                 // No point starting a transfer if the PC is off or we are away from home.
                 if (!container.agentApi.reachable()) {
-                    notify(getString(R.string.download_pc_off), null)
                     return@launch
                 }
 
@@ -114,13 +128,17 @@ class DownloadService : Service() {
                     yieldForPriority = false
                     val status = container.downloads.refreshWindow()
                     if (status.plan.fetch.isEmpty()) {
-                        if (!ranAny) {
+                        if (!ranAny && !status.fitsEverything) {
+                            keepShortfallNotification = true
                             notify(
-                                if (status.fitsEverything) getString(R.string.download_up_to_date)
-                                else getString(R.string.download_no_room),
+                                getString(R.string.download_no_room),
+                                getString(
+                                    R.string.download_short_by,
+                                    status.shortfallBytes / (1024 * 1024 * 1024),
+                                ),
                                 null,
+                                ongoing = false,
                             )
-                            return@launch
                         }
                         break
                     }
@@ -128,6 +146,9 @@ class DownloadService : Service() {
                     ranAny = true
                     container.downloads.fillWindow(
                         onProgress = { progress ->
+                            // Avoid reposting a stale progress notification after Stop or
+                            // a sync-off yield has already been requested.
+                            if (stopping || yieldForPriority) return@fillWindow
                             val percent =
                                 if (progress.totalBytes > 0) {
                                     (progress.bytesDownloaded * 100 / progress.totalBytes).toInt()
@@ -168,7 +189,8 @@ class DownloadService : Service() {
 
                 // A shortfall is a notice, not a failure: as much as fitted was fetched.
                 val after = container.downloads.refreshWindow()
-                if (!after.fitsEverything) {
+                if (!stopping && !after.fitsEverything) {
+                    keepShortfallNotification = true
                     notify(
                         getString(R.string.download_no_room),
                         getString(
@@ -182,6 +204,9 @@ class DownloadService : Service() {
             } finally {
                 runCatching { if (wifiLock?.isHeld == true) wifiLock.release() }
                 runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
+                if (!keepShortfallNotification) {
+                    clearForegroundNotification()
+                }
                 stopSelf()
             }
         }
@@ -189,9 +214,19 @@ class DownloadService : Service() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         stopping = true
         scope.cancel()
         super.onDestroy()
+    }
+
+    private fun clearForegroundNotification() {
+        runCatching {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        }
+        runCatching {
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -272,6 +307,8 @@ class DownloadService : Service() {
         private const val NOTIFICATION_ID = 1
         const val ACTION_STOP = "dev.ferry.app.STOP_DOWNLOADS"
         const val ACTION_PRIORITIZE = "dev.ferry.app.PRIORITIZE_DOWNLOAD"
+        const val ACTION_REEVALUATE = "dev.ferry.app.REEVALUATE_DOWNLOADS"
+        @Volatile private var isRunning = false
 
         fun createChannel(context: Context) {
             val channel = NotificationChannel(
@@ -313,6 +350,22 @@ class DownloadService : Service() {
                 true
             } catch (_: IllegalStateException) {
                 false
+            }
+        }
+
+        /**
+         * If the service is currently transferring, yield the active download and re-evaluate
+         * the window (e.g. when the user turns Auto-sync off or cancels a download mid-transfer).
+         * No-op when the service is not running so it never starts a notification unnecessarily.
+         */
+        fun reevaluate(context: Context) {
+            if (!isRunning) return
+            try {
+                context.startService(
+                    Intent(context, DownloadService::class.java).setAction(ACTION_REEVALUATE),
+                )
+            } catch (_: IllegalStateException) {
+                // Service is not running or cannot be started from background.
             }
         }
 

@@ -186,10 +186,15 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     "${ep.show} · S${seasonCode}E${epCode}"
                 }
             }
+            val effectiveTotal = if (dl.state == DownloadState.COMPLETE) {
+                dl.totalBytes
+            } else {
+                maxOf(dl.totalBytes, ep?.sizeBytes ?: 0L)
+            }
             ActiveDownloadUi(
                 episodeLabel = label,
                 bytesDownloaded = dl.bytesDownloaded,
-                totalBytes = dl.totalBytes,
+                totalBytes = effectiveTotal,
                 activeCount = activeDownloads.size,
             )
         }
@@ -355,6 +360,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             container.downloads.deleteLocal(episodeId)
             val status = container.downloads.refreshWindow()
             applyWindowStatus(status)
+            DownloadService.reevaluate(getApplication())
             message.value = "Local copy deleted"
         }
     }
@@ -391,6 +397,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     message.value = "Queued ${row.episode.title} — will download when PC is online"
                 }
             } else {
+                DownloadService.reevaluate(getApplication())
                 message.value = "Removed ${row.episode.title} from downloads"
             }
         }
@@ -436,6 +443,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             applyWindowStatus(status)
             if (enabled && pcOnline.value && currentSettings.autoDownload && status.plan.fetch.isNotEmpty()) {
                 DownloadService.start(getApplication())
+            } else if (!enabled) {
+                DownloadService.reevaluate(getApplication())
             }
             message.value = when {
                 !enabled && status.pruned > 0 ->

@@ -167,13 +167,20 @@ class DownloadRepository(
 
         for ((index, episode) in status.plan.fetch.withIndex()) {
             if (shouldStop() || shouldYield()) break
+            val existingFile = fileFor(episode.episodeId, episode.relPath)
+            val existingBytes = if (existingFile.isFile) existingFile.length() else 0L
+            val existingTotal = if (episode.sizeBytes > 0L) {
+                episode.sizeBytes
+            } else {
+                downloads.byId(episode.episodeId)?.totalBytes ?: 0L
+            }
             onProgress(
                 DownloadProgress(
                     episode = episode,
                     indexInRun = index,
                     totalInRun = status.plan.fetch.size,
-                    bytesDownloaded = 0,
-                    totalBytes = episode.sizeBytes,
+                    bytesDownloaded = existingBytes,
+                    totalBytes = existingTotal,
                 ),
             )
             enqueueRow(episode)
@@ -264,6 +271,8 @@ class DownloadRepository(
         shouldYield: () -> Boolean = { false },
     ): Boolean = withContext(Dispatchers.IO) {
         val row = downloads.byId(episodeId) ?: return@withContext false
+        val catalogSize = episodes.byId(episodeId)?.sizeBytes ?: 0L
+        val knownTotal = maxOf(row.totalBytes, catalogSize)
         val file = File(row.localPath)
         val have = if (file.isFile) file.length() else 0
 
@@ -271,6 +280,7 @@ class DownloadRepository(
             row.copy(
                 state = DownloadState.RUNNING,
                 bytesDownloaded = have,
+                totalBytes = knownTotal,
                 error = null,
                 updatedAt = System.currentTimeMillis(),
             ),
@@ -281,10 +291,18 @@ class DownloadRepository(
             agent.openEpisode(episodeId, have).use { response ->
                 val body = response.body ?: error("empty response body")
                 val appending = response.code == 206 && have > 0
-                val total = when {
-                    appending -> have + body.contentLength().coerceAtLeast(0)
-                    else -> body.contentLength().coerceAtLeast(0)
+                val contentRangeTotal = parseContentRangeTotal(response.header("Content-Range"))
+                val contentLength = body.contentLength()
+                // Prefer Content-Range total on 206 responses; never compute `have + 0` when
+                // OkHttp reports an unknown (-1) content length, which would shrink totalBytes
+                // down to the already-downloaded partial size on resumed downloads.
+                val responseTotal = when {
+                    contentRangeTotal != null -> contentRangeTotal
+                    appending && contentLength > 0L -> have + contentLength
+                    !appending && contentLength > 0L -> contentLength
+                    else -> 0L
                 }
+                val total = if (responseTotal > 0L) maxOf(responseTotal, knownTotal) else knownTotal
                 if (!appending && have > 0) {
                     // The server ignored our Range: start over rather than splice two
                     // different byte streams together.
@@ -328,16 +346,22 @@ class DownloadRepository(
 
             if (yielded) {
                 // Keep partial bytes on disk for HTTP Range resume and return to QUEUED
-                // so a prioritized episode can run immediately.
-                downloads.byId(episodeId)?.let {
+                // so a prioritized episode can run immediately. If the download row was
+                // already pruned (e.g. Auto-sync turned off mid-transfer), remove any
+                // leftover partial file rather than resurrecting the row.
+                val currentRow = downloads.byId(episodeId)
+                if (currentRow != null) {
                     downloads.upsert(
-                        it.copy(
+                        currentRow.copy(
                             state = DownloadState.QUEUED,
                             bytesDownloaded = if (file.isFile) file.length() else 0,
+                            totalBytes = maxOf(currentRow.totalBytes, knownTotal),
                             error = null,
                             updatedAt = System.currentTimeMillis(),
                         ),
                     )
+                } else {
+                    file.delete()
                 }
                 return@withContext false
             }
@@ -379,6 +403,7 @@ class DownloadRepository(
                     it.copy(
                         state = DownloadState.QUEUED,
                         bytesDownloaded = if (file.isFile) file.length() else 0,
+                        totalBytes = maxOf(it.totalBytes, knownTotal),
                         error = null,
                         updatedAt = System.currentTimeMillis(),
                     ),
@@ -391,6 +416,7 @@ class DownloadRepository(
                     it.copy(
                         state = DownloadState.FAILED,
                         bytesDownloaded = if (file.isFile) file.length() else 0,
+                        totalBytes = maxOf(it.totalBytes, knownTotal),
                         error = e.message ?: e::class.simpleName,
                         updatedAt = System.currentTimeMillis(),
                     ),
@@ -398,6 +424,13 @@ class DownloadRepository(
             }
             false
         }
+    }
+
+    private fun parseContentRangeTotal(header: String?): Long? {
+        if (header.isNullOrBlank()) return null
+        val slash = header.lastIndexOf('/')
+        if (slash < 0 || slash == header.lastIndex) return null
+        return header.substring(slash + 1).trim().toLongOrNull()?.takeIf { it > 0L }
     }
 
     /**
