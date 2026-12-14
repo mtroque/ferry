@@ -24,7 +24,7 @@ Read [`docs/architecture.md`](docs/architecture.md), [`docs/decisions.md`](docs/
 ## Git & commit workflow
 
 - **Commit as you go** in small, logical commits rather than accumulating large multi-feature diffs across sessions.
-- **Always state push status explicitly** at the end of your response if you created local commits that have **not** been pushed to `origin` yet. Do not push to remote unless asked (or clearly confirm before/after if the user requested a push).
+- **Always push to `origin`** after committing your changes.
 - Never commit secrets or local machine files (`.env.local`, `android/keystore.properties`, keystores, `~/.config/ferry/agent.json`).
 
 ## Build, test, and deploy commands
