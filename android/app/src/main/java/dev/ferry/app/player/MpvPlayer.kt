@@ -129,6 +129,12 @@ class MpvPlayer(private val context: Context) {
         instance.setOptionString("keep-open", "always")
         instance.setOptionString("save-position-on-quit", "no")
 
+        // Network cache for direct LAN streaming from the PC media host (used when playing
+        // an item before its local download completes). Harmless for local files.
+        instance.setOptionString("cache", "yes")
+        instance.setOptionString("demuxer-max-bytes", "64MiB")
+        instance.setOptionString("demuxer-readahead-secs", "30")
+
         instance.init()
         instance.addObserver(observer)
         instance.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
@@ -164,13 +170,15 @@ class MpvPlayer(private val context: Context) {
         instance.detachSurface()
     }
 
-    fun play(file: File, startAtMs: Long) {
+    fun play(file: File, startAtMs: Long) = play(file.absolutePath, startAtMs)
+
+    fun play(source: String, startAtMs: Long) {
         val instance = mpv ?: return
         instance.setOptionString(
             "start",
             if (startAtMs > 0) "+${startAtMs / 1000.0}" else "none",
         )
-        instance.command(arrayOf("loadfile", file.absolutePath))
+        instance.command(arrayOf("loadfile", source))
         instance.setPropertyBoolean("pause", false)
     }
 

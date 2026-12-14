@@ -31,6 +31,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -550,7 +551,7 @@ private fun SeriesCard(
     onPlayEpisode: (String) -> Unit,
 ) {
     val next = show.nextUp
-    val nextHaveLocal = next?.download?.state == DownloadState.COMPLETE
+    val nextCanPlay = next?.canPlay == true
 
     // One unified card containing the series header AND its expanded seasons/episodes.
     Card(
@@ -667,7 +668,7 @@ private fun SeriesCard(
                     if (next != null) {
                         PrimaryPlayResumeButton(
                             hasStarted = show.hasStarted,
-                            haveLocal = nextHaveLocal,
+                            haveLocal = nextCanPlay,
                             onClick = { onPlayEpisode(next.episode.episodeId) },
                         )
                     } else {
@@ -737,7 +738,8 @@ private fun StandaloneMovieCard(
 ) {
     val episode = movie.episode
     val download = movie.download
-    val haveLocal = download?.state == DownloadState.COMPLETE
+    val haveLocal = movie.haveLocal
+    val canPlay = movie.canPlay
     val status = episodeStatusVisual(movie)
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -788,7 +790,7 @@ private fun StandaloneMovieCard(
                                 expanded = menuExpanded,
                                 onDismissRequest = { menuExpanded = false },
                             ) {
-                                if (haveLocal) {
+                                if (canPlay) {
                                     DropdownMenuItem(
                                         text = {
                                             Text(
@@ -811,7 +813,7 @@ private fun StandaloneMovieCard(
                                         },
                                     )
                                 }
-                                if (!haveLocal && episode.availableOnPc && download?.state != DownloadState.RUNNING) {
+                                if (movie.isPendingDownload) {
                                     DropdownMenuItem(
                                         text = { Text("Prioritize download") },
                                         onClick = {
@@ -910,32 +912,36 @@ private fun StandaloneMovieCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Start,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                when {
-                    haveLocal -> PrimaryPlayResumeButton(
+                if (canPlay) {
+                    PrimaryPlayResumeButton(
                         hasStarted = episode.positionMs > 0L && !episode.watched,
                         haveLocal = true,
                         onClick = onPlay,
                     )
-                    movie.inWindow -> OutlinedButton(
-                        onClick = { viewModel.setEpisodeSelectedForDownload(movie, false) },
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
-                        Text("Cancel download", style = MaterialTheme.typography.labelLarge)
-                    }
-                    episode.availableOnPc && !episode.watched -> FilledTonalButton(
-                        onClick = { viewModel.setEpisodeSelectedForDownload(movie, true) },
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    ) {
-                        Icon(
-                            imageVector = UiIcons.Downloading,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("Download", style = MaterialTheme.typography.labelLarge)
+                }
+                if (!haveLocal) {
+                    when {
+                        movie.inWindow -> OutlinedButton(
+                            onClick = { viewModel.setEpisodeSelectedForDownload(movie, false) },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text("Cancel download", style = MaterialTheme.typography.labelLarge)
+                        }
+                        episode.availableOnPc && !episode.watched -> FilledTonalButton(
+                            onClick = { viewModel.setEpisodeSelectedForDownload(movie, true) },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Icon(
+                                imageVector = UiIcons.Downloading,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Download", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
             }
@@ -1199,14 +1205,15 @@ private fun MovieRowItem(
 ) {
     val episode = row.episode
     val download = row.download
-    val haveLocal = download?.state == DownloadState.COMPLETE
+    val haveLocal = row.haveLocal
+    val canPlay = row.canPlay
     var menuExpanded by remember { mutableStateOf(false) }
     val status = episodeStatusVisual(row)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = haveLocal, onClick = onPlay)
+            .clickable(enabled = canPlay, onClick = onPlay)
             .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1266,30 +1273,43 @@ private fun MovieRowItem(
                         style = MaterialTheme.typography.labelMedium,
                     )
                 }
-            } else if (episode.watched) {
-                Icon(
-                    imageVector = UiIcons.Check,
-                    contentDescription = "Watched",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 4.dp).size(18.dp),
-                )
-            } else if (episode.availableOnPc && !row.inWindow) {
-                // Allow picking individual movies in a franchise when Auto-sync is off.
-                OutlinedButton(
-                    onClick = { viewModel.setEpisodeSelectedForDownload(row, true) },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier.height(34.dp),
-                ) {
+            } else {
+                if (canPlay) {
+                    FilledTonalIconButton(
+                        onClick = onPlay,
+                        modifier = Modifier.padding(end = 6.dp).size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = UiIcons.PlayArrow,
+                            contentDescription = if (episode.positionMs > 0 && !episode.watched) "Resume" else "Play",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                if (episode.watched) {
                     Icon(
-                        imageVector = UiIcons.Downloading,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
+                        imageVector = UiIcons.Check,
+                        contentDescription = "Watched",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 4.dp).size(18.dp),
                     )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "Download",
-                        style = MaterialTheme.typography.labelMedium,
-                    )
+                } else if (episode.availableOnPc && !row.inWindow) {
+                    OutlinedButton(
+                        onClick = { viewModel.setEpisodeSelectedForDownload(row, true) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.height(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = UiIcons.Downloading,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Download",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
                 }
             }
 
@@ -1308,7 +1328,7 @@ private fun MovieRowItem(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
                 ) {
-                    if (haveLocal) {
+                    if (canPlay) {
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -1331,7 +1351,7 @@ private fun MovieRowItem(
                             },
                         )
                     }
-                    if (!haveLocal && episode.availableOnPc && download?.state != DownloadState.RUNNING) {
+                    if (row.isPendingDownload) {
                         DropdownMenuItem(
                             text = { Text("Prioritize download") },
                             onClick = {
@@ -1734,7 +1754,7 @@ private fun ShowDetail(
         // Unified hero card matching the phone series card philosophy
         item(key = "detail-header-${show.groupKey}") {
             val next = show.nextUp
-            val nextHaveLocal = next?.download?.state == DownloadState.COMPLETE
+            val nextCanPlay = next?.canPlay == true
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -1818,7 +1838,7 @@ private fun ShowDetail(
                         if (next != null) {
                             PrimaryPlayResumeButton(
                                 hasStarted = show.hasStarted,
-                                haveLocal = nextHaveLocal,
+                                haveLocal = nextCanPlay,
                                 onClick = {
                                     context.startActivity(
                                         PlayerActivity.intent(context, next.episode.episodeId),
@@ -2128,14 +2148,15 @@ private fun episodeStatusVisual(row: EpisodeRow): EpisodeStatusVisual {
 private fun EpisodeRowItem(row: EpisodeRow, viewModel: LibraryViewModel, onPlay: () -> Unit) {
     val episode = row.episode
     val download = row.download
-    val haveLocal = download?.state == DownloadState.COMPLETE
+    val haveLocal = row.haveLocal
+    val canPlay = row.canPlay
     var menuExpanded by remember { mutableStateOf(false) }
     val status = episodeStatusVisual(row)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = haveLocal, onClick = onPlay)
+            .clickable(enabled = canPlay, onClick = onPlay)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2207,7 +2228,7 @@ private fun EpisodeRowItem(row: EpisodeRow, viewModel: LibraryViewModel, onPlay:
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
                 ) {
-                    if (haveLocal) {
+                    if (canPlay) {
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -2221,7 +2242,7 @@ private fun EpisodeRowItem(row: EpisodeRow, viewModel: LibraryViewModel, onPlay:
                             },
                         )
                     }
-                    if (!haveLocal && episode.availableOnPc && download?.state != DownloadState.RUNNING) {
+                    if (row.isPendingDownload) {
                         DropdownMenuItem(
                             text = { Text("Prioritize download") },
                             onClick = {

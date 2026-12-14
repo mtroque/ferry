@@ -647,9 +647,10 @@ TypeScript, is a build step and a code generator to maintain for three small mod
 
 Named here rather than left as a surprise:
 
-* **No streaming playback.** The phone plays local files only. Streaming would make
-  playback depend on the PC being on, which is the thing the design exists to avoid —
-  but it would be reasonable for the case where the PC *is* on.
+* **Offline-first with LAN streaming fallback.** Complete local downloads are always
+  preferred, but when the PC media host is reachable on the home LAN, libmpv can also
+  stream directly from `GET /files/<episodeId>` (using Range requests + network cache)
+  even before a download starts or completes.
 * **No Android UI tests and no instrumented tests.** The unit tests cover the ID
   vectors, the playback policy and the Room queue; the Compose screens are only
   verified by compiling.

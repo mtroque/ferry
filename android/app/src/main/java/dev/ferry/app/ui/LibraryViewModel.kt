@@ -114,7 +114,19 @@ data class EpisodeRow(
     val showDownloadEnabled: Boolean = true,
     /** Explicitly chosen for download on this device (e.g. a single movie in a franchise). */
     val isPinned: Boolean = false,
-)
+    /** True when the PC media host is reachable on LAN and still holds this file. */
+    val canStream: Boolean = false,
+) {
+    val haveLocal: Boolean get() = download?.state == DownloadState.COMPLETE
+    val canPlay: Boolean get() = haveLocal || canStream
+
+    /** True when this item is waiting in the download queue (not yet running or complete). */
+    val isPendingDownload: Boolean
+        get() = !haveLocal &&
+            episode.availableOnPc &&
+            download?.state != DownloadState.RUNNING &&
+            (download?.state == DownloadState.QUEUED || inWindow)
+}
 
 /** What the download window currently wants, for the status line. */
 data class WindowUiState(
@@ -205,6 +217,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 targets = status.inWindow,
                 settings = settings,
                 pinnedEpisodes = settings.pinnedEpisodes,
+                pcOnline = status.pcOnline,
             ),
             queueDepth = depth,
             pcOnline = status.pcOnline,
@@ -234,6 +247,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         targets: Set<String>,
         settings: FerrySettings,
         pinnedEpisodes: Set<String>,
+        pcOnline: Boolean,
     ): List<ShowGroup> =
         episodes
             .groupBy { it.mediaType to it.show }
@@ -269,6 +283,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                                             inWindow = it.episodeId in targets,
                                             showDownloadEnabled = enabled,
                                             isPinned = it.episodeId in pinnedEpisodes,
+                                            canStream = pcOnline && it.availableOnPc,
                                         )
                                     },
                             )

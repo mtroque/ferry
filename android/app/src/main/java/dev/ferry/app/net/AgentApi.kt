@@ -48,6 +48,16 @@ class AgentApi(
     suspend fun reachable(): Boolean = health()?.ok == true
 
     /**
+     * LAN HTTP URL for streaming an episode directly from the PC media host when no
+     * complete local copy exists yet. Returns null when the media host is unreachable.
+     */
+    suspend fun streamUrlFor(episodeId: String): String? {
+        val url = settings.current().agentUrl.trimEnd('/')
+        if (url.isBlank() || !reachable()) return null
+        return "$url/files/$episodeId"
+    }
+
+    /**
      * Open a byte range of an episode. `from` is the first byte wanted, which is how a
      * resumed download continues: the caller passes the size of what it already has.
      *

@@ -123,7 +123,7 @@ class PlayerActivity : ComponentActivity(), MpvPlayer.Listener {
     private var playbackStarted = false
     private var hasPausedOnce = false
     private var dismissedRemoteSyncKey: String? = null
-    private var pendingNextEpisode: Pair<EpisodeEntity, File>? = null
+    private var pendingNextEpisode: Pair<EpisodeEntity, String>? = null
     private val advancingEpisode = AtomicBoolean(false)
     @Volatile private var autoSkipIntro = false
     @Volatile private var autoResumeCrossDevice = false
@@ -384,22 +384,31 @@ class PlayerActivity : ComponentActivity(), MpvPlayer.Listener {
                 finish()
                 return@launch
             }
-            val local: File? = withContext(Dispatchers.IO) { container.downloads.localFile(episodeId) }
-            if (local == null) {
-                // Offline-first: ferry plays local files only. Streaming would make
-                // playback depend on the PC being on, which is the thing this design
-                // is built to avoid.
+            val source = resolvePlaybackSource(row)
+            if (source == null) {
                 finish()
                 return@launch
             }
 
-            loadEpisode(row, local)
+            loadEpisode(row, source)
         }
+    }
+
+    /**
+     * Prefer a complete local copy; otherwise stream directly from the PC media host
+     * over home LAN when it is reachable (including while a download is still in flight).
+     */
+    private suspend fun resolvePlaybackSource(target: EpisodeEntity): String? = withContext(Dispatchers.IO) {
+        val container = ferry
+        val local = container.downloads.localFile(target.episodeId)
+        if (local != null) return@withContext local.absolutePath
+        if (!target.availableOnPc) return@withContext null
+        container.agentApi.streamUrlFor(target.episodeId)
     }
 
     private suspend fun loadEpisode(
         target: EpisodeEntity,
-        localFile: File,
+        source: String,
         startOverrideMs: Long? = null,
     ) {
         val currentPrefs = withContext(Dispatchers.IO) {
@@ -442,7 +451,7 @@ class PlayerActivity : ComponentActivity(), MpvPlayer.Listener {
                 remoteResumePrompt = null,
             )
         }
-        player.play(localFile, start)
+        player.play(source, start)
         if (currentPrefs.speed != 1.0) {
             player.setSpeed(currentPrefs.speed)
         }
@@ -494,19 +503,15 @@ class PlayerActivity : ComponentActivity(), MpvPlayer.Listener {
             player.setPaused(false)
             return
         }
-        if (!target.isDownloaded) {
-            finish()
-            return
-        }
         lifecycleScope.launch {
             val container = ferry
             val ep = withContext(Dispatchers.IO) { container.database.episodes().byId(target.episodeId) }
-            val local = withContext(Dispatchers.IO) { container.downloads.localFile(target.episodeId) }
-            if (ep == null || local == null) {
+            val source = ep?.let { resolvePlaybackSource(it) }
+            if (ep == null || source == null) {
                 finish()
                 return@launch
             }
-            loadEpisode(ep, local, startOverrideMs = target.positionMs)
+            loadEpisode(ep, source, startOverrideMs = target.positionMs)
         }
     }
 
@@ -719,9 +724,9 @@ class PlayerActivity : ComponentActivity(), MpvPlayer.Listener {
                 val idx = ordered.indexOfFirst { it.episodeId == current.episodeId }
                 if (idx < 0 || idx + 1 >= ordered.size) return@withContext null
                 val nextEp = ordered[idx + 1]
-                val local = container.downloads.localFile(nextEp.episodeId)
+                val source = resolvePlaybackSource(nextEp)
                     ?: return@withContext null
-                nextEp to local
+                nextEp to source
             }
 
             if (nextPair == null) {
