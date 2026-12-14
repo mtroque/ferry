@@ -232,7 +232,10 @@ export async function syncArtwork(
 
   for (const [key, entry] of units) {
     const refs: ArtworkRefs = {};
-    for (const kind of ["poster"] as const) {
+    // Series only sync `poster`; movies may also carry a distinct franchise-level poster
+    // in `thumb` (derived at 2:3 poster dimensions rather than 16:9).
+    const kinds = entry.mediaType === "movie" ? (["poster", "thumb"] as const) : (["poster"] as const);
+    for (const kind of kinds) {
       // A library entry's `artwork` still holds library-relative *paths*; this module
       // is the boundary where a path becomes a content hash.
       const rel = entry.artwork[kind];
@@ -247,14 +250,15 @@ export async function syncArtwork(
         continue;
       }
 
-      const cacheKey = `${kind}:${source}`;
+      const deriveKind: ArtworkKind = entry.mediaType === "movie" && kind === "thumb" ? "poster" : kind;
+      const cacheKey = `${deriveKind}:${source}`;
       const hit = cache[cacheKey];
       if (hit && hit.sizeBytes === info.size && hit.mtimeMs === Math.round(info.mtimeMs)) {
         refs[kind] = hit.id;
         continue;
       }
 
-      const made = await derive(config, source, kind, log);
+      const made = await derive(config, source, deriveKind, log);
       if (!made) {
         result.skipped += 1;
         continue;

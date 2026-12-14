@@ -87,8 +87,11 @@ describe("buildIndex for movies", () => {
       { title: "The Avengers (2012)", mediaType: "movie", season: 0, episode: 3 },
     ]);
     expect(mcu[0]!.artwork.poster).toBe("MCU/poster.jpg");
+    expect(mcu[0]!.artwork.thumb).toBeUndefined();
     expect(mcu[1]!.artwork.poster).toBe("MCU/Thor (2011)/poster.jpg");
+    expect(mcu[1]!.artwork.thumb).toBe("MCU/poster.jpg");
     expect(mcu[2]!.artwork.poster).toBe("MCU/poster.jpg");
+    expect(mcu[2]!.artwork.thumb).toBeUndefined();
 
     const inception = index.entries.find((e) => e.show === "Inception (2010)");
     expect(inception?.mediaType).toBe("movie");

@@ -366,18 +366,25 @@ async function artworkFor(libraryRoot: string, show: string): Promise<ArtworkRef
 }
 
 /**
- * Per-movie poster with franchise fallback.
+ * Per-movie poster with franchise fallback, plus optional franchise group poster.
  *
- * Checks, in order of specificity:
+ * Checks, in order of specificity for the individual movie's `poster`:
  * 1. `<videoStem>-poster.jpg` or `<videoStem>.jpg` alongside the movie file
  * 2. `<videoDir>/poster.jpg` (when the movie sits in its own folder)
  * 3. `<show>/poster.jpg` (franchise-level fallback poster)
+ *
+ * When a movie has its own per-movie poster AND a distinct franchise-level
+ * `<show>/poster.jpg` also exists, the franchise poster is carried in `thumb`
+ * (derived at 2:3 poster dimensions in `artwork-sync.ts`) so the app can show
+ * the franchise poster on the collection header/list item while each movie row
+ * shows its own poster — without requiring a server schema change.
  */
 async function movieArtworkFor(movieRoot: string, file: string, show: string): Promise<ArtworkRefs> {
   const resolvedRoot = resolve(movieRoot);
   const resolvedFile = resolve(file);
   const videoDir = dirname(resolvedFile);
   const stemPath = resolvedFile.replace(/\.[^./\\]+$/, "");
+  const franchisePosterAbs = resolve(join(resolvedRoot, show, "poster.jpg"));
 
   const candidates: string[] = [
     `${stemPath}-poster.jpg`,
@@ -386,8 +393,10 @@ async function movieArtworkFor(movieRoot: string, file: string, show: string): P
   if (videoDir !== resolvedRoot) {
     candidates.push(join(videoDir, "poster.jpg"));
   }
-  candidates.push(join(resolvedRoot, show, "poster.jpg"));
+  candidates.push(franchisePosterAbs);
 
+  let posterRel: string | undefined;
+  let posterAbs: string | undefined;
   const seen = new Set<string>();
   for (const candidate of candidates) {
     const abs = resolve(candidate);
@@ -396,12 +405,29 @@ async function movieArtworkFor(movieRoot: string, file: string, show: string): P
     try {
       await stat(abs);
       const rel = toPosix(relative(resolvedRoot, abs));
-      if (!rel.startsWith("..")) return { poster: rel };
+      if (!rel.startsWith("..")) {
+        posterRel = rel;
+        posterAbs = abs;
+        break;
+      }
     } catch {
       // Try the next fallback.
     }
   }
-  return {};
+
+  if (!posterRel) return {};
+
+  const refs: ArtworkRefs = { poster: posterRel };
+  if (posterAbs !== franchisePosterAbs) {
+    try {
+      await stat(franchisePosterAbs);
+      const rel = toPosix(relative(resolvedRoot, franchisePosterAbs));
+      if (!rel.startsWith("..")) refs.thumb = rel;
+    } catch {
+      // No distinct franchise-level poster; the app falls back to the first movie's poster.
+    }
+  }
+  return refs;
 }
 
 export interface BuildIndexOptions {

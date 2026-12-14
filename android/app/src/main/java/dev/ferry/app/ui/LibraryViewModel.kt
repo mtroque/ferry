@@ -73,9 +73,24 @@ data class ShowGroup(
             return seasons.firstOrNull { it.season == next.episode.season }
         }
 
+    /**
+     * Group-level poster for list items and headers.
+     *
+     * For movie collections, prefer the franchise-level poster carried in `thumbId` when
+     * movies also have their own per-movie `posterId`; otherwise fall back to the first
+     * available `posterId`.
+     */
     val posterId: String?
-        get() = seasons.firstNotNullOfOrNull { season ->
-            season.episodes.firstNotNullOfOrNull { it.episode.posterId }
+        get() {
+            if (isMovieCollection) {
+                val franchisePoster = seasons.firstNotNullOfOrNull { season ->
+                    season.episodes.firstNotNullOfOrNull { it.episode.thumbId }
+                }
+                if (franchisePoster != null) return franchisePoster
+            }
+            return seasons.firstNotNullOfOrNull { season ->
+                season.episodes.firstNotNullOfOrNull { it.episode.posterId }
+            }
         }
 }
 
