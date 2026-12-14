@@ -54,8 +54,12 @@ data class FerrySettings(
     val autoResumeCrossDevice: Boolean = false,
     /** Automatically start the next downloaded episode when the current one ends. */
     val autoPlayNext: Boolean = true,
-    /** Shows opted out of the automatic download window on this device. */
+    /** Legacy opt-out set; migrated once into [enabledShows] on upgrade. */
     val excludedShows: Set<String> = emptySet(),
+    /** Shows explicitly opted into the automatic download window on this device. */
+    val enabledShows: Set<String> = emptySet(),
+    /** True once legacy [excludedShows] have been migrated into opt-in [enabledShows]. */
+    val autoSyncOptInMigrated: Boolean = false,
     /**
      * Individual episodes or movies explicitly chosen for download on this device
      * (e.g. picking specific movies inside a franchise whose Auto-sync is turned off).
@@ -71,7 +75,12 @@ data class FerrySettings(
     val canDownload: Boolean get() = configured && agentUrl.isNotBlank()
 
     /** Whether [show] is included in this device's automatic download window. */
-    fun isShowDownloadEnabled(show: String): Boolean = show !in excludedShows
+    fun isShowDownloadEnabled(show: String): Boolean =
+        if (autoSyncOptInMigrated) show in enabledShows else show !in excludedShows
+
+    /** Effective excluded-show set for [DownloadWindow.targetSet] across [allShows]. */
+    fun excludedShowsFor(allShows: Collection<String>): Set<String> =
+        allShows.filterNot { isShowDownloadEnabled(it) }.toSet()
 
     /** Remembered playback settings for [show], or defaults if none have been saved yet. */
     fun playbackPrefsFor(show: String): PlaybackPrefs = showPlaybackPrefs[show] ?: PlaybackPrefs()
@@ -90,6 +99,8 @@ class SettingsStore(private val context: Context) {
         val autoResumeCrossDevice = booleanPreferencesKey("auto_resume_cross_device")
         val autoPlayNext = booleanPreferencesKey("auto_play_next")
         val excludedShows = stringSetPreferencesKey("excluded_shows")
+        val enabledShows = stringSetPreferencesKey("enabled_shows")
+        val autoSyncOptInMigrated = booleanPreferencesKey("auto_sync_opt_in_migrated")
         val pinnedEpisodes = stringSetPreferencesKey("pinned_episodes")
         val showPlaybackPrefs = stringPreferencesKey("show_playback_prefs")
     }
@@ -108,6 +119,8 @@ class SettingsStore(private val context: Context) {
             autoResumeCrossDevice = prefs[Keys.autoResumeCrossDevice] ?: false,
             autoPlayNext = prefs[Keys.autoPlayNext] ?: true,
             excludedShows = prefs[Keys.excludedShows] ?: emptySet(),
+            enabledShows = prefs[Keys.enabledShows] ?: emptySet(),
+            autoSyncOptInMigrated = prefs[Keys.autoSyncOptInMigrated] ?: false,
             pinnedEpisodes = prefs[Keys.pinnedEpisodes] ?: emptySet(),
             showPlaybackPrefs = decodeShowPrefs(prefs[Keys.showPlaybackPrefs]),
         )
@@ -157,11 +170,28 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    /**
+     * One-time migration from the legacy opt-out (`excludedShows`) model to opt-in
+     * (`enabledShows`). Any media already known to this device keeps its prior setting
+     * (`knownShows - excludedShows`); media discovered afterwards defaults to Auto-sync off.
+     */
+    suspend fun ensureAutoSyncOptInMigrated(knownShows: Set<String>) {
+        context.dataStore.edit { prefs ->
+            if (prefs[Keys.autoSyncOptInMigrated] == true) return@edit
+            val excluded = prefs[Keys.excludedShows] ?: emptySet()
+            val existingEnabled = prefs[Keys.enabledShows] ?: emptySet()
+            prefs[Keys.enabledShows] = existingEnabled + (knownShows - excluded)
+            prefs[Keys.autoSyncOptInMigrated] = true
+        }
+    }
+
     /** Enable or disable automatic syncing/downloading for a single show. */
     suspend fun setShowAutoDownload(show: String, enabled: Boolean) {
         context.dataStore.edit { prefs ->
-            val current = prefs[Keys.excludedShows] ?: emptySet()
-            prefs[Keys.excludedShows] = if (enabled) current - show else current + show
+            val excluded = prefs[Keys.excludedShows] ?: emptySet()
+            prefs[Keys.excludedShows] = if (enabled) excluded - show else excluded + show
+            val enabledSet = prefs[Keys.enabledShows] ?: emptySet()
+            prefs[Keys.enabledShows] = if (enabled) enabledSet + show else enabledSet - show
         }
     }
 

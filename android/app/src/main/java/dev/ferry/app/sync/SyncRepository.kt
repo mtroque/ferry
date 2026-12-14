@@ -137,6 +137,10 @@ class SyncRepository(
 
     suspend fun flush(): FlushResult? = flushMutex.withLock {
         if (!settings.current().configured) return@withLock null
+        // Migrate legacy opt-out settings before applying incoming catalog changes so
+        // media already on this device keeps its setting while newly discovered media
+        // defaults to Auto-sync off.
+        settings.ensureAutoSyncOptInMigrated(episodes.all().mapTo(HashSet()) { it.show })
 
         var pushed = 0
         var applied = 0

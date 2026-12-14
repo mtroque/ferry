@@ -198,7 +198,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 episodes = episodes,
                 downloads = byId,
                 targets = status.inWindow,
-                excludedShows = settings.excludedShows,
+                settings = settings,
                 pinnedEpisodes = settings.pinnedEpisodes,
             ),
             queueDepth = depth,
@@ -227,7 +227,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         episodes: List<EpisodeEntity>,
         downloads: Map<String, DownloadEntity>,
         targets: Set<String>,
-        excludedShows: Set<String>,
+        settings: FerrySettings,
         pinnedEpisodes: Set<String>,
     ): List<ShowGroup> =
         episodes
@@ -236,7 +236,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             .sortedWith(compareBy({ it.key.second }, { it.key.first }))
             .map { (key, forShow) ->
                 val (mediaType, show) = key
-                val enabled = show !in excludedShows
+                val enabled = settings.isShowDownloadEnabled(show)
                 ShowGroup(
                     show = show,
                     mediaType = mediaType,

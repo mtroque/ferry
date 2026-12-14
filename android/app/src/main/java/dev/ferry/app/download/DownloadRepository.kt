@@ -110,11 +110,12 @@ class DownloadRepository(
      */
     suspend fun refreshWindow(): WindowStatus {
         val all = episodes.all()
+        settings.ensureAutoSyncOptInMigrated(all.mapTo(HashSet()) { it.show })
         val currentSettings = settings.current()
         val target = DownloadWindow.targetSet(
             episodes = all,
             size = currentSettings.downloadWindowSize,
-            excludedShows = currentSettings.excludedShows,
+            excludedShows = currentSettings.excludedShowsFor(all.map { it.show }),
             pinnedEpisodeIds = currentSettings.pinnedEpisodes,
         )
 
@@ -407,12 +408,14 @@ class DownloadRepository(
      * outside the target set by definition.
      */
     suspend fun pruneWatched(): Int {
+        val all = episodes.all()
+        settings.ensureAutoSyncOptInMigrated(all.mapTo(HashSet()) { it.show })
         val currentSettings = settings.current()
         return pruneOutsideWindow(
             DownloadWindow.targetSet(
-                episodes = episodes.all(),
+                episodes = all,
                 size = currentSettings.downloadWindowSize,
-                excludedShows = currentSettings.excludedShows,
+                excludedShows = currentSettings.excludedShowsFor(all.map { it.show }),
                 pinnedEpisodeIds = currentSettings.pinnedEpisodes,
             ),
         )
