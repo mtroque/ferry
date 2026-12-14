@@ -802,6 +802,33 @@ private fun StandaloneMovieCard(
                                         },
                                     )
                                 }
+                                if (!haveLocal && episode.availableOnPc && !episode.watched && !movie.inWindow) {
+                                    DropdownMenuItem(
+                                        text = { Text("Download") },
+                                        onClick = {
+                                            menuExpanded = false
+                                            viewModel.setEpisodeSelectedForDownload(movie, true)
+                                        },
+                                    )
+                                }
+                                if (!haveLocal && episode.availableOnPc && download?.state != DownloadState.RUNNING) {
+                                    DropdownMenuItem(
+                                        text = { Text("Prioritize download") },
+                                        onClick = {
+                                            menuExpanded = false
+                                            viewModel.prioritizeDownload(movie)
+                                        },
+                                    )
+                                }
+                                if (movie.isPinned && !haveLocal) {
+                                    DropdownMenuItem(
+                                        text = { Text("Cancel download") },
+                                        onClick = {
+                                            menuExpanded = false
+                                            viewModel.setEpisodeSelectedForDownload(movie, false)
+                                        },
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text(if (episode.watched) "Mark unwatched" else "Mark watched") },
                                     onClick = {
@@ -1212,6 +1239,24 @@ private fun MovieRowItem(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = 4.dp).size(18.dp),
                 )
+            } else if (episode.availableOnPc && !row.inWindow) {
+                // Allow picking individual movies in a franchise when Auto-sync is off.
+                OutlinedButton(
+                    onClick = { viewModel.setEpisodeSelectedForDownload(row, true) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp),
+                ) {
+                    Icon(
+                        imageVector = UiIcons.Downloading,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "Download",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
             }
 
             Box {
@@ -1240,6 +1285,33 @@ private fun MovieRowItem(
                             onClick = {
                                 menuExpanded = false
                                 onPlay()
+                            },
+                        )
+                    }
+                    if (!haveLocal && episode.availableOnPc && !episode.watched && !row.inWindow) {
+                        DropdownMenuItem(
+                            text = { Text("Download") },
+                            onClick = {
+                                menuExpanded = false
+                                viewModel.setEpisodeSelectedForDownload(row, true)
+                            },
+                        )
+                    }
+                    if (!haveLocal && episode.availableOnPc && download?.state != DownloadState.RUNNING) {
+                        DropdownMenuItem(
+                            text = { Text("Prioritize download") },
+                            onClick = {
+                                menuExpanded = false
+                                viewModel.prioritizeDownload(row)
+                            },
+                        )
+                    }
+                    if (row.isPinned && !haveLocal) {
+                        DropdownMenuItem(
+                            text = { Text("Cancel download") },
+                            onClick = {
+                                menuExpanded = false
+                                viewModel.setEpisodeSelectedForDownload(row, false)
                             },
                         )
                     }
@@ -1971,7 +2043,7 @@ private fun episodeStatusVisual(row: EpisodeRow): EpisodeStatusVisual {
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
             detailText = metaText,
         )
-        !row.showDownloadEnabled -> EpisodeStatusVisual(
+        !row.showDownloadEnabled && !row.isPinned -> EpisodeStatusVisual(
             icon = UiIcons.SyncDisabled,
             contentDescription = "Sync off",
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
@@ -2080,6 +2152,24 @@ private fun EpisodeRowItem(row: EpisodeRow, viewModel: LibraryViewModel, onPlay:
                             onClick = {
                                 menuExpanded = false
                                 onPlay()
+                            },
+                        )
+                    }
+                    if (!haveLocal && episode.availableOnPc && download?.state != DownloadState.RUNNING) {
+                        DropdownMenuItem(
+                            text = { Text("Prioritize download") },
+                            onClick = {
+                                menuExpanded = false
+                                viewModel.prioritizeDownload(row)
+                            },
+                        )
+                    }
+                    if (row.isPinned && !haveLocal) {
+                        DropdownMenuItem(
+                            text = { Text("Cancel download") },
+                            onClick = {
+                                menuExpanded = false
+                                viewModel.setEpisodeSelectedForDownload(row, false)
                             },
                         )
                     }

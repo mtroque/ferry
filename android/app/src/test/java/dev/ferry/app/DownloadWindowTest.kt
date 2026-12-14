@@ -278,4 +278,33 @@ class DownloadWindowTest {
             DownloadWindow.plan(target, emptySet(), freeBytes = 1024, reserveBytes = 0).fetch.isEmpty(),
         )
     }
+
+    @Test
+    fun `pinned episodes are included even when their franchise is excluded`() {
+        val movies = listOf(
+            ep(0, 1, show = "Marvel"),
+            ep(0, 2, show = "Marvel"),
+            ep(0, 3, show = "Marvel", watched = true),
+        )
+        val target = DownloadWindow.targetSet(
+            episodes = movies,
+            excludedShows = setOf("Marvel"),
+            pinnedEpisodeIds = setOf(movies[1].episodeId, movies[2].episodeId),
+        )
+        // Movie 2 is included despite Marvel being excluded; Movie 3 is watched so still omitted.
+        assertEquals(listOf(movies[1].episodeId), target.map { it.episodeId })
+    }
+
+    @Test
+    fun `priorityOrder places prioritized episodes ahead of normal show order`() {
+        val target = DownloadWindow.targetSet(library(1, 5))
+        val plan = DownloadWindow.plan(
+            target = target,
+            have = emptySet(),
+            freeBytes = 100 * GB,
+            reserveBytes = 0,
+            priorityOrder = listOf(target[3].episodeId, target[1].episodeId),
+        )
+        assertEquals(listOf(4, 2, 1, 3, 5), plan.fetch.map { it.episode })
+    }
 }

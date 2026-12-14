@@ -56,6 +56,11 @@ data class FerrySettings(
     val autoPlayNext: Boolean = true,
     /** Shows opted out of the automatic download window on this device. */
     val excludedShows: Set<String> = emptySet(),
+    /**
+     * Individual episodes or movies explicitly chosen for download on this device
+     * (e.g. picking specific movies inside a franchise whose Auto-sync is turned off).
+     */
+    val pinnedEpisodes: Set<String> = emptySet(),
     /** Remembered speed, audio language, and subtitle preference keyed by show name. */
     val showPlaybackPrefs: Map<String, PlaybackPrefs> = emptyMap(),
 ) {
@@ -85,6 +90,7 @@ class SettingsStore(private val context: Context) {
         val autoResumeCrossDevice = booleanPreferencesKey("auto_resume_cross_device")
         val autoPlayNext = booleanPreferencesKey("auto_play_next")
         val excludedShows = stringSetPreferencesKey("excluded_shows")
+        val pinnedEpisodes = stringSetPreferencesKey("pinned_episodes")
         val showPlaybackPrefs = stringPreferencesKey("show_playback_prefs")
     }
 
@@ -102,6 +108,7 @@ class SettingsStore(private val context: Context) {
             autoResumeCrossDevice = prefs[Keys.autoResumeCrossDevice] ?: false,
             autoPlayNext = prefs[Keys.autoPlayNext] ?: true,
             excludedShows = prefs[Keys.excludedShows] ?: emptySet(),
+            pinnedEpisodes = prefs[Keys.pinnedEpisodes] ?: emptySet(),
             showPlaybackPrefs = decodeShowPrefs(prefs[Keys.showPlaybackPrefs]),
         )
     }
@@ -155,6 +162,14 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { prefs ->
             val current = prefs[Keys.excludedShows] ?: emptySet()
             prefs[Keys.excludedShows] = if (enabled) current - show else current + show
+        }
+    }
+
+    /** Pin or unpin an individual episode or movie for download on this device. */
+    suspend fun setEpisodePinned(episodeId: String, pinned: Boolean) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.pinnedEpisodes] ?: emptySet()
+            prefs[Keys.pinnedEpisodes] = if (pinned) current + episodeId else current - episodeId
         }
     }
 

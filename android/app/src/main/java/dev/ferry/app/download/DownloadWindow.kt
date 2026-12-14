@@ -40,24 +40,37 @@ object DownloadWindow {
         compareBy<EpisodeEntity> { it.show }.then(showOrder)
 
     /**
-     * The target set: the first [size] unwatched episodes of each enabled show, in show order.
+     * The target set: the first [size] unwatched episodes of each enabled show, in show order,
+     * plus any unwatched episodes explicitly pinned by the user (for example, selecting
+     * individual movies in a franchise whose Auto-sync is turned off).
      *
      * Episodes `cleanup` has already deleted from the PC are skipped rather than
      * counted - the bytes are gone for good, so counting them would park the window on
-     * top of a hole and stop it ever filling. Shows in [excludedShows] are omitted so the
-     * user can opt specific series out of automatic syncing/downloading on this device.
+     * top of a hole and stop it ever filling. Shows in [excludedShows] are omitted from the
+     * automatic window so the user can opt specific series or franchises out on this device.
      */
     fun targetSet(
         episodes: List<EpisodeEntity>,
         size: Int = WINDOW_SIZE,
         excludedShows: Set<String> = emptySet(),
-    ): List<EpisodeEntity> =
-        episodes
-            .filter { it.availableOnPc && it.removedAt == null && !it.watched && it.show !in excludedShows }
+        pinnedEpisodeIds: Set<String> = emptySet(),
+    ): List<EpisodeEntity> {
+        val eligible = episodes.filter { it.availableOnPc && it.removedAt == null && !it.watched }
+        val autoSelected = eligible
+            .filter { it.show !in excludedShows }
             .groupBy { it.show }
             .toSortedMap()
             .values
             .flatMap { forShow -> forShow.sortedWith(showOrder).take(size) }
+
+        if (pinnedEpisodeIds.isEmpty()) return autoSelected
+
+        val included = autoSelected.mapTo(HashSet()) { it.episodeId }
+        val pinnedExtras = eligible
+            .filter { it.episodeId in pinnedEpisodeIds && it.episodeId !in included }
+            .sortedWith(targetOrder)
+        return if (pinnedExtras.isEmpty()) autoSelected else (autoSelected + pinnedExtras).sortedWith(targetOrder)
+    }
 
     /**
      * Local copies that should be deleted: anything held that is not in the target set.
@@ -97,6 +110,7 @@ object DownloadWindow {
         freeBytes: Long,
         partialBytes: (String) -> Long = { 0 },
         reserveBytes: Long = STORAGE_RESERVE_BYTES,
+        priorityOrder: List<String> = emptyList(),
     ): Plan {
         var budget = freeBytes - reserveBytes
         val fetch = mutableListOf<EpisodeEntity>()
@@ -104,7 +118,21 @@ object DownloadWindow {
         val held = mutableListOf<EpisodeEntity>()
         var shortfall = 0L
 
-        for (episode in target.sortedWith(targetOrder)) {
+        val priorityRank = if (priorityOrder.isEmpty()) {
+            emptyMap()
+        } else {
+            priorityOrder.withIndex().associate { (idx, id) -> id to idx }
+        }
+        val orderedTarget = if (priorityRank.isEmpty()) {
+            target.sortedWith(targetOrder)
+        } else {
+            target.sortedWith(
+                compareBy<EpisodeEntity> { priorityRank[it.episodeId] ?: Int.MAX_VALUE }
+                    .then(targetOrder),
+            )
+        }
+
+        for (episode in orderedTarget) {
             if (episode.episodeId in have) {
                 held += episode
                 continue

@@ -112,6 +112,8 @@ data class EpisodeRow(
     val inWindow: Boolean,
     /** Whether this episode's show has automatic syncing/downloading enabled. */
     val showDownloadEnabled: Boolean = true,
+    /** Explicitly chosen for download on this device (e.g. a single movie in a franchise). */
+    val isPinned: Boolean = false,
 )
 
 /** What the download window currently wants, for the status line. */
@@ -192,7 +194,13 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         LibraryUiState(
-            shows = group(episodes, byId, status.inWindow, settings.excludedShows),
+            shows = group(
+                episodes = episodes,
+                downloads = byId,
+                targets = status.inWindow,
+                excludedShows = settings.excludedShows,
+                pinnedEpisodes = settings.pinnedEpisodes,
+            ),
             queueDepth = depth,
             pcOnline = status.pcOnline,
             activeDownload = activeUi,
@@ -220,6 +228,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         downloads: Map<String, DownloadEntity>,
         targets: Set<String>,
         excludedShows: Set<String>,
+        pinnedEpisodes: Set<String>,
     ): List<ShowGroup> =
         episodes
             .groupBy { it.mediaType to it.show }
@@ -254,6 +263,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                                             download = downloads[it.episodeId],
                                             inWindow = it.episodeId in targets,
                                             showDownloadEnabled = enabled,
+                                            isPinned = it.episodeId in pinnedEpisodes,
                                         )
                                     },
                             )
@@ -320,8 +330,12 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleWatched(row: EpisodeRow) {
         viewModelScope.launch {
-            if (row.episode.watched) container.sync.recordUnwatched(row.episode.episodeId)
-            else container.sync.recordWatched(row.episode.episodeId)
+            if (row.episode.watched) {
+                container.sync.recordUnwatched(row.episode.episodeId)
+            } else {
+                container.sync.recordWatched(row.episode.episodeId)
+                container.settings.setEpisodePinned(row.episode.episodeId, false)
+            }
             // Watched state is what the window is computed from, so it moves now.
             refresh()
         }
@@ -330,8 +344,79 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     /** A per-episode override, kept because it is two lines and occasionally useful. */
     fun deleteDownload(episodeId: String) {
         viewModelScope.launch {
+            container.settings.setEpisodePinned(episodeId, false)
             container.downloads.deleteLocal(episodeId)
+            val status = container.downloads.refreshWindow()
+            applyWindowStatus(status)
             message.value = "Local copy deleted"
+        }
+    }
+
+    /**
+     * Select or deselect an individual movie/episode for download without enabling
+     * Auto-sync for its entire franchise or series.
+     */
+    fun setEpisodeSelectedForDownload(row: EpisodeRow, selected: Boolean) {
+        viewModelScope.launch {
+            val id = row.episode.episodeId
+            container.settings.setEpisodePinned(id, selected)
+            if (!selected) {
+                container.downloads.clearPriority(id)
+                if (!row.showDownloadEnabled) {
+                    container.downloads.deleteLocal(id)
+                }
+            }
+            val status = container.downloads.refreshWindow()
+            applyWindowStatus(status)
+            if (selected) {
+                val settings = container.settings.current()
+                val reachable = if (pcOnline.value) {
+                    true
+                } else if (settings.agentUrl.isNotBlank()) {
+                    container.agentApi.reachable().also { pcOnline.value = it }
+                } else {
+                    false
+                }
+                if (reachable && status.plan.fetch.any { it.episodeId == id }) {
+                    DownloadService.start(getApplication())
+                    message.value = "Queued ${row.episode.title}"
+                } else if (!reachable) {
+                    message.value = "Queued ${row.episode.title} — will download when PC is online"
+                }
+            } else {
+                message.value = "Removed ${row.episode.title} from downloads"
+            }
+        }
+    }
+
+    /**
+     * Move an episode or movie to the very front of the download queue and yield any
+     * currently running transfer so this item starts downloading immediately.
+     */
+    fun prioritizeDownload(row: EpisodeRow) {
+        viewModelScope.launch {
+            val id = row.episode.episodeId
+            if (!row.inWindow) {
+                container.settings.setEpisodePinned(id, true)
+            }
+            container.downloads.prioritize(id)
+            val status = container.downloads.refreshWindow()
+            applyWindowStatus(status)
+
+            val settings = container.settings.current()
+            val reachable = if (pcOnline.value) {
+                true
+            } else if (settings.agentUrl.isNotBlank()) {
+                container.agentApi.reachable().also { pcOnline.value = it }
+            } else {
+                false
+            }
+            if (reachable && status.plan.fetch.isNotEmpty()) {
+                DownloadService.prioritize(getApplication())
+                message.value = "Prioritized ${row.episode.title}"
+            } else if (!reachable) {
+                message.value = "Prioritized ${row.episode.title} — will download first when PC is online"
+            }
         }
     }
 

@@ -46,6 +46,10 @@ class DownloadService : Service() {
     // If a pull-to-refresh arrives while a pass is already running (e.g. retrying an
     // earlier failed episode), run one follow-up pass before stopping instead of dropping it.
     @Volatile private var rerunRequested = false
+    // Set when the user prioritizes another episode mid-transfer so the current transfer
+    // yields cleanly (keeping its partial bytes for HTTP Range resume) and the next pass
+    // immediately picks up the prioritized item.
+    @Volatile private var yieldForPriority = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -58,15 +62,21 @@ class DownloadService : Service() {
         if (intent?.action == ACTION_STOP) {
             stopping = true
             rerunRequested = false
+            yieldForPriority = false
             stopSelf()
             return START_NOT_STICKY
         }
 
+        val isPrioritize = intent?.action == ACTION_PRIORITIZE
+
         // Must be posted before anything slow happens, or the system kills us.
-        startForegroundWith(notification(getString(R.string.download_checking), null))
+        if (work?.isActive != true) {
+            startForegroundWith(notification(getString(R.string.download_checking), null))
+        }
 
         if (work?.isActive == true) {
             rerunRequested = true
+            if (isPrioritize) yieldForPriority = true
             return START_NOT_STICKY
         }
 
@@ -101,6 +111,7 @@ class DownloadService : Service() {
                 var ranAny = false
                 do {
                     rerunRequested = false
+                    yieldForPriority = false
                     val status = container.downloads.refreshWindow()
                     if (status.plan.fetch.isEmpty()) {
                         if (!ranAny) {
@@ -120,7 +131,9 @@ class DownloadService : Service() {
                             val percent =
                                 if (progress.totalBytes > 0) {
                                     (progress.bytesDownloaded * 100 / progress.totalBytes).toInt()
+                                        .coerceIn(0, 100)
                                 } else 0
+                            val remainingTotal = (progress.totalInRun - progress.indexInRun).coerceAtLeast(1)
                             val ep = progress.episode
                             val itemLabel = when {
                                 ep.isMovie && ep.show != ep.title -> "${ep.show} · ${ep.title}"
@@ -131,17 +144,25 @@ class DownloadService : Service() {
                                     "${ep.show} · S${seasonCode}E${epCode}"
                                 }
                             }
+                            val sizeDetail = if (progress.totalBytes > 0L) {
+                                "${formatBytes(progress.bytesDownloaded)} / ${formatBytes(progress.totalBytes)}"
+                            } else {
+                                null
+                            }
+                            val detailText = buildString {
+                                append("$percent%")
+                                if (sizeDetail != null) append(" · $sizeDetail")
+                                append(" · $remainingTotal left")
+                            }
                             notify(
-                                getString(
-                                    R.string.download_progress_title,
-                                    progress.indexInRun + 1,
-                                    progress.totalInRun,
-                                ),
-                                "$itemLabel · $percent%",
-                                percent,
+                                title = itemLabel,
+                                text = detailText,
+                                percent = percent,
+                                subText = "$remainingTotal left",
                             )
                         },
                         shouldStop = { stopping },
+                        shouldYield = { yieldForPriority },
                     )
                 } while (!stopping && rerunRequested)
 
@@ -190,9 +211,15 @@ class DownloadService : Service() {
         )
     }
 
-    private fun notify(title: String, text: String?, percent: Int? = null, ongoing: Boolean = true) {
+    private fun notify(
+        title: String,
+        text: String?,
+        percent: Int? = null,
+        ongoing: Boolean = true,
+        subText: String? = null,
+    ) {
         val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, notification(title, text, percent, ongoing))
+        manager.notify(NOTIFICATION_ID, notification(title, text, percent, ongoing, subText))
     }
 
     private fun notification(
@@ -200,6 +227,7 @@ class DownloadService : Service() {
         text: String?,
         percent: Int? = null,
         ongoing: Boolean = true,
+        subText: String? = null,
     ): Notification {
         val open = PendingIntent.getActivity(
             this,
@@ -218,6 +246,7 @@ class DownloadService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
             .setContentText(text)
+            .setSubText(subText)
             .setContentIntent(open)
             .setOngoing(ongoing)
             .setOnlyAlertOnce(true)
@@ -229,10 +258,20 @@ class DownloadService : Service() {
             .build()
     }
 
+    private fun formatBytes(bytes: Long): String {
+        val mb = bytes / (1024.0 * 1024.0)
+        return if (mb >= 1024.0) {
+            String.format(java.util.Locale.US, "%.1f GB", mb / 1024.0)
+        } else {
+            "${mb.toLong().coerceAtLeast(0L)} MB"
+        }
+    }
+
     companion object {
         private const val CHANNEL_ID = "ferry-downloads"
         private const val NOTIFICATION_ID = 1
         const val ACTION_STOP = "dev.ferry.app.STOP_DOWNLOADS"
+        const val ACTION_PRIORITIZE = "dev.ferry.app.PRIORITIZE_DOWNLOAD"
 
         fun createChannel(context: Context) {
             val channel = NotificationChannel(
@@ -254,6 +293,21 @@ class DownloadService : Service() {
          */
         fun start(context: Context): Boolean {
             val intent = Intent(context, DownloadService::class.java)
+            return try {
+                context.startForegroundService(intent)
+                true
+            } catch (_: IllegalStateException) {
+                false
+            }
+        }
+
+        /**
+         * Notify the service that the user prioritized an episode. If a transfer is
+         * already running it yields cleanly and starts the prioritized episode next;
+         * otherwise the service starts fresh.
+         */
+        fun prioritize(context: Context): Boolean {
+            val intent = Intent(context, DownloadService::class.java).setAction(ACTION_PRIORITIZE)
             return try {
                 context.startForegroundService(intent)
                 true

@@ -42,6 +42,31 @@ class DownloadRepository(
 ) {
     val all: Flow<List<DownloadEntity>> get() = downloads.observeAll()
 
+    /**
+     * Ordered list of user-prioritized episode IDs (front = highest priority).
+     * Synchronized because the UI thread calls [prioritize] while [DownloadService]
+     * reads and removes completed IDs on Dispatchers.IO.
+     */
+    private val priorityLock = Any()
+    private val priorityIds = ArrayDeque<String>()
+
+    fun prioritize(episodeId: String) {
+        synchronized(priorityLock) {
+            priorityIds.remove(episodeId)
+            priorityIds.addFirst(episodeId)
+        }
+    }
+
+    fun clearPriority(episodeId: String) {
+        synchronized(priorityLock) {
+            priorityIds.remove(episodeId)
+        }
+    }
+
+    fun currentPriorityOrder(): List<String> = synchronized(priorityLock) {
+        priorityIds.toList()
+    }
+
     fun mediaDir(): File = File(context.filesDir, "media").apply { mkdirs() }
 
     /** `<filesDir>/media/<episodeId>.<ext>` - the path carries no meaning, the ID does. */
@@ -90,6 +115,7 @@ class DownloadRepository(
             episodes = all,
             size = currentSettings.downloadWindowSize,
             excludedShows = currentSettings.excludedShows,
+            pinnedEpisodeIds = currentSettings.pinnedEpisodes,
         )
 
         val pruned = pruneOutsideWindow(target)
@@ -101,6 +127,7 @@ class DownloadRepository(
             have = complete,
             freeBytes = freeBytes(),
             partialBytes = { id -> partial[id] ?: 0 },
+            priorityOrder = currentPriorityOrder(),
         )
         return WindowStatus(target = target, plan = plan, pruned = pruned)
     }
@@ -132,12 +159,13 @@ class DownloadRepository(
     suspend fun fillWindow(
         onProgress: (DownloadProgress) -> Unit = {},
         shouldStop: () -> Boolean = { false },
+        shouldYield: () -> Boolean = { false },
     ): Int {
         val status = refreshWindow()
         var completed = 0
 
         for ((index, episode) in status.plan.fetch.withIndex()) {
-            if (shouldStop()) break
+            if (shouldStop() || shouldYield()) break
             onProgress(
                 DownloadProgress(
                     episode = episode,
@@ -148,18 +176,26 @@ class DownloadRepository(
                 ),
             )
             enqueueRow(episode)
-            val ok = run(episode.episodeId) { done, total ->
-                onProgress(
-                    DownloadProgress(
-                        episode = episode,
-                        indexInRun = index,
-                        totalInRun = status.plan.fetch.size,
-                        bytesDownloaded = done,
-                        totalBytes = total,
-                    ),
-                )
+            val ok = run(
+                episodeId = episode.episodeId,
+                onBytes = { done, total ->
+                    onProgress(
+                        DownloadProgress(
+                            episode = episode,
+                            indexInRun = index,
+                            totalInRun = status.plan.fetch.size,
+                            bytesDownloaded = done,
+                            totalBytes = total,
+                        ),
+                    )
+                },
+                shouldYield = { shouldStop() || shouldYield() },
+            )
+            if (ok) {
+                completed += 1
+                clearPriority(episode.episodeId)
             }
-            if (ok) completed += 1
+            if (shouldStop() || shouldYield()) break
         }
         return completed
     }
@@ -190,6 +226,7 @@ class DownloadRepository(
 
     /** Remove a local copy and forget it. */
     suspend fun deleteLocal(episodeId: String) = withContext(Dispatchers.IO) {
+        clearPriority(episodeId)
         downloads.byId(episodeId)?.let { File(it.localPath).delete() }
         downloads.delete(episodeId)
     }
@@ -223,6 +260,7 @@ class DownloadRepository(
     suspend fun run(
         episodeId: String,
         onBytes: (done: Long, total: Long) -> Unit = { _, _ -> },
+        shouldYield: () -> Boolean = { false },
     ): Boolean = withContext(Dispatchers.IO) {
         val row = downloads.byId(episodeId) ?: return@withContext false
         val file = File(row.localPath)
@@ -237,6 +275,7 @@ class DownloadRepository(
             ),
         )
 
+        var yielded = false
         try {
             agent.openEpisode(episodeId, have).use { response ->
                 val body = response.body ?: error("empty response body")
@@ -259,6 +298,10 @@ class DownloadRepository(
                         var lastReport = 0L
                         while (true) {
                             currentCoroutineContext().ensureActive()
+                            if (shouldYield()) {
+                                yielded = true
+                                break
+                            }
                             val read = input.read(buffer)
                             if (read <= 0) break
                             out.write(buffer, 0, read)
@@ -280,6 +323,22 @@ class DownloadRepository(
                         out.fd.sync()
                     }
                 }
+            }
+
+            if (yielded) {
+                // Keep partial bytes on disk for HTTP Range resume and return to QUEUED
+                // so a prioritized episode can run immediately.
+                downloads.byId(episodeId)?.let {
+                    downloads.upsert(
+                        it.copy(
+                            state = DownloadState.QUEUED,
+                            bytesDownloaded = if (file.isFile) file.length() else 0,
+                            error = null,
+                            updatedAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                return@withContext false
             }
 
             // Verify by content, not by length.
@@ -354,6 +413,7 @@ class DownloadRepository(
                 episodes = episodes.all(),
                 size = currentSettings.downloadWindowSize,
                 excludedShows = currentSettings.excludedShows,
+                pinnedEpisodeIds = currentSettings.pinnedEpisodes,
             ),
         )
     }
