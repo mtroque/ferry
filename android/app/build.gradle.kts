@@ -51,8 +51,8 @@ android {
         // libmpv 1.1.0 declares minSdk 26.
         minSdk = 26
         targetSdk = 36
-        versionCode = 20
-        versionName = "1.4.3"
+        versionCode = 21
+        versionName = "1.4.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         /**

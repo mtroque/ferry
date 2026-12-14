@@ -910,30 +910,33 @@ private fun StandaloneMovieCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PrimaryPlayResumeButton(
-                    hasStarted = episode.positionMs > 0L && !episode.watched,
-                    haveLocal = haveLocal,
-                    onClick = onPlay,
-                )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = if (group.downloadEnabled) "Auto-sync" else "Sync off",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                when {
+                    haveLocal -> PrimaryPlayResumeButton(
+                        hasStarted = episode.positionMs > 0L && !episode.watched,
+                        haveLocal = true,
+                        onClick = onPlay,
                     )
-                    Switch(
-                        checked = group.downloadEnabled,
-                        onCheckedChange = {
-                            viewModel.toggleShowDownload(group.show, it)
-                        },
-                    )
+                    movie.inWindow -> OutlinedButton(
+                        onClick = { viewModel.setEpisodeSelectedForDownload(movie, false) },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    ) {
+                        Text("Cancel download", style = MaterialTheme.typography.labelLarge)
+                    }
+                    episode.availableOnPc && !episode.watched -> FilledTonalButton(
+                        onClick = { viewModel.setEpisodeSelectedForDownload(movie, true) },
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Icon(
+                            imageVector = UiIcons.Downloading,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Download", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
         }
@@ -1034,24 +1037,46 @@ private fun MovieFranchiseCard(
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = if (group.downloadEnabled) "Auto-sync" else "Sync off",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(end = 8.dp),
-                    )
-                    Switch(
-                        checked = group.downloadEnabled,
-                        onCheckedChange = {
-                            viewModel.toggleShowDownload(group.show, it)
-                        },
-                    )
+                val downloadableCount = movies.count {
+                    it.download?.state != DownloadState.COMPLETE &&
+                        it.episode.availableOnPc &&
+                        !it.episode.watched &&
+                        !it.inWindow
+                }
+                val activeCount = movies.count {
+                    it.download?.state != DownloadState.COMPLETE && it.inWindow
+                }
+                if (downloadableCount > 0 || activeCount > 0) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (downloadableCount > 0) {
+                            FilledTonalButton(
+                                onClick = { viewModel.downloadAllMovies(group) },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier.height(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = UiIcons.Downloading,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Download all", style = MaterialTheme.typography.labelMedium)
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { viewModel.cancelAllMovieDownloads(group) },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier.height(34.dp),
+                            ) {
+                                Text("Cancel downloads", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1666,7 +1691,7 @@ private fun ShowListItem(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (!show.downloadEnabled) {
+                    if (!show.isMovie && !show.downloadEnabled) {
                         Icon(
                             imageVector = UiIcons.SyncDisabled,
                             contentDescription = "Auto-sync off",
@@ -1944,21 +1969,41 @@ private fun MovieDetail(
                             )
                         }
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = if (group.downloadEnabled) "Auto-sync" else "Sync off",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Switch(
-                            checked = group.downloadEnabled,
-                            onCheckedChange = {
-                                viewModel.toggleShowDownload(group.show, it)
-                            },
-                        )
+                    val downloadableCount = movies.count {
+                        it.download?.state != DownloadState.COMPLETE &&
+                            it.episode.availableOnPc &&
+                            !it.episode.watched &&
+                            !it.inWindow
+                    }
+                    val activeCount = movies.count {
+                        it.download?.state != DownloadState.COMPLETE && it.inWindow
+                    }
+                    if (downloadableCount > 0) {
+                        FilledTonalButton(
+                            onClick = { viewModel.downloadAllMovies(group) },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Icon(
+                                imageVector = UiIcons.Downloading,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (movies.size == 1) "Download" else "Download all",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    } else if (activeCount > 0) {
+                        OutlinedButton(
+                            onClick = { viewModel.cancelAllMovieDownloads(group) },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = if (movies.size == 1) "Cancel download" else "Cancel downloads",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
                     }
                 }
             }

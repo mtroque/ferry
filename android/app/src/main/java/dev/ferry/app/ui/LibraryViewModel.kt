@@ -375,7 +375,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             container.settings.setEpisodePinned(id, selected)
             if (!selected) {
                 container.downloads.clearPriority(id)
-                if (!row.showDownloadEnabled) {
+                if (row.episode.isMovie && row.showDownloadEnabled) {
+                    container.settings.setShowAutoDownload(row.episode.show, false)
+                }
+                if (!row.showDownloadEnabled || row.episode.isMovie) {
                     container.downloads.deleteLocal(id)
                 }
             }
@@ -400,6 +403,60 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 DownloadService.reevaluate(getApplication())
                 message.value = "Removed ${row.episode.title} from downloads"
             }
+        }
+    }
+
+    /** Queue every unwatched, non-downloaded movie in a franchise (or standalone movie). */
+    fun downloadAllMovies(group: ShowGroup) {
+        viewModelScope.launch {
+            val targets = group.movies.filter {
+                it.download?.state != DownloadState.COMPLETE &&
+                    it.episode.availableOnPc &&
+                    !it.episode.watched
+            }
+            if (targets.isEmpty()) return@launch
+            for (row in targets) {
+                container.settings.setEpisodePinned(row.episode.episodeId, true)
+            }
+            val status = container.downloads.refreshWindow()
+            applyWindowStatus(status)
+            val settings = container.settings.current()
+            val reachable = if (pcOnline.value) {
+                true
+            } else if (settings.agentUrl.isNotBlank()) {
+                container.agentApi.reachable().also { pcOnline.value = it }
+            } else {
+                false
+            }
+            val count = targets.size
+            val word = if (count == 1) "movie" else "movies"
+            if (reachable && status.plan.fetch.isNotEmpty()) {
+                DownloadService.start(getApplication())
+                message.value = "Queued $count $word in ${group.show}"
+            } else if (!reachable) {
+                message.value = "Queued $count $word — will download when PC is online"
+            }
+        }
+    }
+
+    /** Cancel all pending/active downloads for a movie or movie franchise. */
+    fun cancelAllMovieDownloads(group: ShowGroup) {
+        viewModelScope.launch {
+            if (group.downloadEnabled) {
+                container.settings.setShowAutoDownload(group.show, false)
+            }
+            for (row in group.movies) {
+                if (row.download?.state != DownloadState.COMPLETE) {
+                    val id = row.episode.episodeId
+                    container.settings.setEpisodePinned(id, false)
+                    container.downloads.clearPriority(id)
+                    container.downloads.deleteLocal(id)
+                }
+            }
+            val status = container.downloads.refreshWindow()
+            applyWindowStatus(status)
+            DownloadService.reevaluate(getApplication())
+            message.value = "Cancelled downloads for ${group.show}"
         }
     }
 
