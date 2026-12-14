@@ -37,6 +37,7 @@ import { clientFor, toCatalogInput } from "../scan.js";
 import { claudeSupportsJsonSchema, extractPlan, templatesDir } from "./claude.js";
 import { moveNeverOverwrite, RunAbort, type UndoManifest } from "./execute.js";
 import { pruneRuns } from "./index.js";
+import { fetchOfficialMoviePoster, type FetchedPoster } from "./movie-poster.js";
 
 const SUBTITLE_EXT_SET = new Set<string>(SUBTITLE_EXTENSIONS);
 const CLEANABLE_SKIP_REASONS = new Set<string>(["sample", "duplicate_unselected"]);
@@ -289,10 +290,12 @@ function topLevelSubdir(relPath: string): string | null {
 
 export interface MovieExecuteResult {
   manifest: UndoManifest;
-  filed: { episodeId: string; relPath: string; title: string; subtitles: string[] }[];
+  filed: { episodeId: string; relPath: string; title: string; subtitles: string[]; posterRelPath?: string }[];
   cleanedDirs: string[];
   warnings: string[];
 }
+
+export type PosterFetcher = (title: string, year: number | null) => Promise<FetchedPoster | null>;
 
 export async function executeMoviePlan(options: {
   log: Logger;
@@ -301,6 +304,8 @@ export async function executeMoviePlan(options: {
   plan: MoviePlan;
   targets: PlannedMovieTarget[];
   cleanLeftovers?: boolean;
+  /** Optional official poster fetcher. Omitting disables poster fetching. */
+  posterFetcher?: PosterFetcher;
 }): Promise<MovieExecuteResult> {
   const { log, run, inventory, plan, targets } = options;
   const movieRoot = resolve(inventory.movieRoot);
@@ -361,11 +366,40 @@ export async function executeMoviePlan(options: {
         log.info(`moved subtitle ${sub.sourcePath} -> ${sub.relPath}`);
       }
 
+      let posterRelPath: string | undefined;
+      if (options.posterFetcher) {
+        const posterRel = `${target.relPath.replace(/\.[^./]+$/, "")}-poster.jpg`;
+        const posterAbs = join(movieRoot, posterRel);
+        if (await exists(posterAbs)) {
+          log.info(`keeping existing poster ${posterRel}`);
+        } else {
+          try {
+            const fetched = await options.posterFetcher(target.title, target.year);
+            if (fetched) {
+              await writeFile(posterAbs, fetched.bytes);
+              manifest.created.push(toPosix(resolve(posterAbs)));
+              await flush();
+              posterRelPath = posterRel;
+              log.info(
+                `saved official poster (${fetched.source}, ${Math.round(fetched.bytes.byteLength / 1024)} KiB) -> ${posterRel}`,
+              );
+            } else {
+              log.warn(`no official poster found for "${target.title}"${target.year ? ` (${target.year})` : ""}`);
+            }
+          } catch (e) {
+            const msg = `could not fetch official poster for "${target.title}": ${(e as Error).message}`;
+            warnings.push(msg);
+            log.warn(msg);
+          }
+        }
+      }
+
       filed.push({
         episodeId: target.episodeId,
         relPath: target.relPath,
         title: target.title,
         subtitles: movedSubs,
+        ...(posterRelPath ? { posterRelPath } : {}),
       });
     }
 
@@ -438,6 +472,10 @@ export interface MaintainMoviesOptions {
   now?: Date;
   register?: boolean;
   cleanLeftovers?: boolean;
+  /** Fetch official movie posters when not already present (default true). */
+  fetchPosters?: boolean;
+  /** Injectable poster fetcher for offline tests. */
+  posterFetcher?: PosterFetcher;
 }
 
 export type MaintainMoviesResult =
@@ -514,6 +552,17 @@ export async function maintainMovies(options: MaintainMoviesOptions): Promise<Ma
   logMoviePlanSummary(log, plan, inventory);
 
   // --- 4. execute ---------------------------------------------------------
+  const posterFetcher: PosterFetcher | undefined =
+    options.posterFetcher ??
+    ((options.fetchPosters ?? true)
+      ? (title, year) =>
+          fetchOfficialMoviePoster({
+            title,
+            year,
+            tmdbApiKey: config.tmdbApiKey,
+          })
+      : undefined);
+
   const result = await executeMoviePlan({
     log,
     run,
@@ -521,6 +570,7 @@ export async function maintainMovies(options: MaintainMoviesOptions): Promise<Ma
     plan,
     targets,
     cleanLeftovers: options.cleanLeftovers ?? true,
+    ...(posterFetcher ? { posterFetcher } : {}),
   });
 
   // --- 5. re-scan, push artwork, register ---------------------------------

@@ -181,13 +181,15 @@ async function main(argv: string[]): Promise<number> {
           return 0;
         }
         const subCount = result.result.filed.reduce((n, f) => n + f.subtitles.length, 0);
+        const posterCount = result.result.filed.filter((f) => f.posterRelPath).length;
         const subNote = subCount > 0 ? `, ${subCount} subtitle(s)` : "";
+        const posterNote = posterCount > 0 ? `, ${posterCount} poster(s)` : "";
         const cleanNote =
           result.result.cleanedDirs.length > 0
             ? `, ${result.result.cleanedDirs.length} leftover folder(s) cleaned`
             : "";
         console.log(
-          `\nmaintain ${result.runId} completed: ${result.result.filed.length} movie(s) filed${subNote}${cleanNote}.\n` +
+          `\nmaintain ${result.runId} completed: ${result.result.filed.length} movie(s) filed${subNote}${posterNote}${cleanNote}.\n` +
             `  log:  ${result.run.log}\n  undo: ferry-agent undo ${result.runId}`,
         );
         return 0;
